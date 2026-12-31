@@ -2,6 +2,7 @@
 
 import { refresh } from 'next/cache';
 import { headers } from 'next/headers';
+import { dashboardAuthStatus } from './dashboard-auth.ts';
 import { db } from './db.ts';
 import { historyPrefix } from '../src/monitor.ts';
 
@@ -12,6 +13,9 @@ export async function setMonitorEnabled(
   _formData: FormData,
 ): Promise<string | null> {
   const request = await headers();
+  if (dashboardAuthStatus(request.get('authorization')) !== 'authorized') {
+    return 'Operator credentials required.';
+  }
   const host = request.get('host') ?? '';
   if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host) ||
       request.get('origin') !== `http://${host}`) {

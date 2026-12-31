@@ -1,3 +1,6 @@
+import { headers } from 'next/headers';
+import { notFound } from 'next/navigation';
+import { dashboardAuthStatus } from './dashboard-auth.ts';
 import { DashboardPoller, ScheduleControl } from './dashboard-controls.tsx';
 import { listRecordedDowntime } from './dashboard-downtime.ts';
 import { listDashboardMonitors } from './dashboard-monitors.ts';
@@ -19,6 +22,8 @@ function cursorId(value: string | string[] | undefined) {
 export default async function Dashboard({ searchParams }: {
   searchParams: Promise<{ older?: string | string[]; newer?: string | string[] }>;
 }) {
+  if (dashboardAuthStatus((await headers()).get('authorization')) !== 'authorized') notFound();
+
   const params = await searchParams;
   const older = cursorId(params.older);
   const newer = older === undefined ? cursorId(params.newer) : undefined;

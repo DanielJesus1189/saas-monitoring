@@ -30,7 +30,9 @@ Set any of these optional values in `.env` and rerun `npm run db:seed` to apply 
 
 Run `npm run worker` to check enabled monitors at their configured intervals. The worker stores the next due time in PostgreSQL and checks an overdue monitor once when it restarts. A changed interval applies when the next scheduled check runs. Stop the worker with Ctrl+C.
 
-Run `npm run dev` and open [the local dashboard](http://127.0.0.1:3000). It refreshes every 15 seconds and shows **Unknown** until the first check. Use **Pause** or **Resume** to control scheduled checks. An in-progress check can finish before the pause takes effect. An overdue monitor is eligible as soon as it resumes. You can still run an on-demand check with `npm run check`.
+Set `DASHBOARD_TOKEN` in `.env` to 32 securely generated random bytes encoded as 64 lowercase hexadecimal characters. Run `npm run dev` and open [the local dashboard](http://127.0.0.1:3000). In the browser sign-in prompt, enter `operator` as the username and the token as the password. Restart the dashboard after changing the token.
+
+The dashboard refreshes every 15 seconds and shows **Unknown** until the first check. Use **Pause** or **Resume** to control scheduled checks. An in-progress check can finish before the pause takes effect. An overdue monitor is eligible as soon as it resumes. You can still run an on-demand check with `npm run check`.
 
 The summary counts enabled, current monitors. Paused and archived targets remain visible in the monitor table and incident history. The incident timeline shows 20 entries per page.
 
