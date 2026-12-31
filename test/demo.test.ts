@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { Prisma } from '@prisma/client';
+import { listRecordedDowntime } from '../app/dashboard-downtime.ts';
 import { dashboardMonitorsQuery } from '../app/dashboard-monitors.ts';
 import { createTestDatabase } from './database.ts';
 
@@ -53,6 +54,7 @@ function assertReadOnlyDemo(html: string) {
   assert.match(html, /Unknown/);
   assert.match(html, /HTTP 503/);
   assert.match(html, /Incident timeline/);
+  assert.doesNotMatch(html, /Recorded downtime|Downtime by hour/);
   assert.doesNotMatch(html, /<(?:form|button|input)\b|private-verification-target|\$ACTION_/i);
 }
 
@@ -77,6 +79,9 @@ test('anonymous requests cannot update scheduling, and the local form action sti
   const html = await page.text();
   assertReadOnlyDemo(html);
   assert.doesNotMatch(html, /Private verification monitor/);
+  const dashboard = await fetch(origin);
+  assert.equal(dashboard.status, 200);
+  assert.match(await dashboard.text(), /No recorded downtime in the last 24 hours/);
   const submit = (path: string, extraHeaders: Record<string, string> = {}) => fetch(`${origin}${path}`, {
     method: 'POST',
     headers: { 'Next-Action': action, 'Content-Type': 'text/plain', ...extraHeaders },
@@ -174,4 +179,56 @@ test('dashboard shows the highest-id check per monitor and paginates incident hi
   const newer = third.match(/href="([^"]+)">Newer incidents/);
   assert.ok(newer);
   assert.deepEqual(timeline(await render(newer[1])), expected.slice(20, 40));
+});
+
+test('recorded downtime clips incident intervals and counts overlapping time once', async () => {
+  const { db } = database;
+  const end = new Date(Date.now() - 3_600_000);
+  const start = end.getTime() - 86_400_000;
+  const at = (seconds: number) => new Date(start + seconds * 1_000);
+  const names = ['Overlap target', 'Open target', 'Window end target', 'No downtime target'];
+  const monitors = await db.monitor.createManyAndReturn({
+    data: names.map((name) => ({ name, url: privateTarget })),
+  });
+  const ids = new Map(monitors.map(({ name, id }) => [name, id]));
+  const [overlap, open, windowEnd, none] = names.map((name) => {
+    const id = ids.get(name);
+    assert.ok(id);
+    return id;
+  });
+  await db.incident.createMany({
+    data: [
+      { monitorId: overlap, openedAt: at(-300), resolvedAt: at(240) },
+      { monitorId: overlap, openedAt: at(120), resolvedAt: at(420) },
+      { monitorId: overlap, openedAt: at(42_000), resolvedAt: at(42_065) },
+      { monitorId: overlap, openedAt: at(43_170), resolvedAt: at(43_250) },
+      { monitorId: open, openedAt: at(86_100) },
+      { monitorId: windowEnd, openedAt: at(86_340), resolvedAt: at(86_460) },
+      { monitorId: none, openedAt: at(-60), resolvedAt: at(0) },
+      { monitorId: none, openedAt: at(93_600), resolvedAt: at(93_660) },
+    ],
+  });
+
+  const downtime = await listRecordedDowntime(db, end);
+  const overlapDowntime = downtime.get(overlap);
+  assert.equal(overlapDowntime?.totalMs, 565_000);
+  const expectedHours = Array<number>(24).fill(0);
+  expectedHours[0] = 420_000;
+  expectedHours[11] = 95_000;
+  expectedHours[12] = 50_000;
+  assert.deepEqual(overlapDowntime?.hourlyMs, expectedHours);
+  assert.equal(downtime.get(open)?.hourlyMs.at(-1), 300_000);
+  assert.equal(downtime.get(windowEnd)?.hourlyMs.at(-1), 60_000);
+  assert.equal(downtime.has(none), false);
+
+  const response = await fetch(`${origin}/`);
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  assert.match(html, /role="columnheader">Recorded downtime \(24h\)<\/th>/);
+  assert.match(html, /role="rowheader">Overlap target<\/th>(?:(?!<\/tr>).)*Recorded downtime \(24h\)<\/span>2 min 25 s/s);
+  assert.match(html, /<h2 id="downtime-title">Downtime by hour<\/h2>/);
+  assert.match(html, /role="img" aria-label="Recorded downtime by hour for Overlap target\./);
+  assert.doesNotMatch(html, /role="img" aria-label="Recorded downtime by hour for No downtime target\./);
+  const chart = html.match(/role="img" aria-label="Recorded downtime by hour for Overlap target\.[^"]*".*?<\/li>/s)?.[0];
+  assert.equal(chart?.match(/<span title="/g)?.length, 24);
 });

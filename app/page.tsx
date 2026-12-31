@@ -1,6 +1,8 @@
 import { DashboardPoller, ScheduleControl } from './dashboard-controls.tsx';
+import { listRecordedDowntime } from './dashboard-downtime.ts';
 import { listDashboardMonitors } from './dashboard-monitors.ts';
 import { db } from './db.ts';
+import { DowntimeChart } from '../ui/downtime-chart.tsx';
 import { MonitorDashboard } from '../ui/monitor-dashboard.tsx';
 import { historyPrefix } from '../src/monitor.ts';
 
@@ -22,21 +24,26 @@ export default async function Dashboard({ searchParams }: {
   const newer = older === undefined ? cursorId(params.newer) : undefined;
   const cursor = older ?? newer;
   const order = newer === undefined ? 'desc' : 'asc';
-  const [monitors, incidents] = await Promise.all([listDashboardMonitors(db), db.incident.findMany({
+  const [monitors, incidents, downtime] = await Promise.all([listDashboardMonitors(db), db.incident.findMany({
     orderBy: [{ openedAt: order }, { id: order }],
     ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),
     take: pageSize + 1,
     select: { id: true, openedAt: true, resolvedAt: true, monitor: { select: { name: true } } },
-  })]);
+  }), listRecordedDowntime(db, new Date())]);
 
   const dashboardMonitors = monitors.map(({ id, name, enabled, check }) => {
     const historical = name.startsWith(historyPrefix);
     return {
       name,
       check,
+      downtimeMs: downtime.get(id)?.totalMs ?? 0,
       live: enabled && !historical,
       schedule: historical ? 'Archived' : <ScheduleControl id={id} name={name} enabled={enabled} />,
     };
+  });
+  const chartMonitors = monitors.flatMap(({ id, name }) => {
+    const recorded = downtime.get(id);
+    return recorded ? [{ name, ...recorded }] : [];
   });
   const page = incidents.slice(0, pageSize);
   if (newer !== undefined) page.reverse();
@@ -47,6 +54,7 @@ export default async function Dashboard({ searchParams }: {
     <DashboardPoller />
     <MonitorDashboard
       monitors={dashboardMonitors}
+      downtimeChart={monitors.length > 0 && <DowntimeChart monitors={chartMonitors} />}
       timeline={page.map(({ monitor, ...incident }) => ({ ...incident, name: monitor.name }))}
       newerHref={first && (newer === undefined ? cursor !== undefined : hasMore) ? `/?newer=${first.id}` : undefined}
       olderHref={last && (newer === undefined ? hasMore : true) ? `/?older=${last.id}` : undefined}

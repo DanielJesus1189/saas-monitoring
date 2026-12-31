@@ -189,6 +189,38 @@ tbody th { font-weight: 650; }
 .schedule button:disabled { opacity: .65; cursor: wait; }
 .schedule p { flex-basis: 100%; margin: 0; color: #9c322d; }
 
+.downtime-list { list-style: none; margin: 0; padding: 0; }
+.downtime-list li { padding: .85rem clamp(.75rem, 3vw, 1.25rem); border-top: 1px solid var(--line); }
+.downtime-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; }
+.downtime-label strong { overflow-wrap: anywhere; }
+.downtime-label span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.downtime-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: .25rem .5rem;
+  margin-top: .5rem;
+  color: var(--muted);
+  font-size: .75rem;
+}
+.downtime-scale, .downtime-axis { display: flex; justify-content: space-between; }
+.downtime-scale { flex-direction: column; text-align: right; }
+.downtime-axis { grid-column: 2; }
+.downtime-bars {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: clamp(1px, .4vw, 4px);
+  height: 3.75rem;
+  border-block: 1px solid var(--line);
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+}
+.downtime-bars > span { display: flex; align-items: flex-end; justify-content: center; }
+.downtime-bars > span > span {
+  width: min(100%, 1.75rem);
+  min-height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: #9c322d;
+}
+
 .incidents ol { list-style: none; margin: 0; padding: 0; }
 .incidents li { padding: .85rem 1.25rem; border-top: 1px solid var(--line); }
 .incident-title, .incident-times { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .65rem; }

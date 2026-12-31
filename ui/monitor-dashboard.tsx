@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { formatDowntime } from './downtime-chart.tsx';
 
 type Check = {
   success: boolean;
@@ -17,6 +18,7 @@ export type TimelineIncident = {
 export type DashboardMonitor = {
   name: string;
   check: Check | null;
+  downtimeMs?: number;
   live?: boolean;
   schedule?: ReactNode;
 };
@@ -41,10 +43,11 @@ const statuses = {
   unknown: { key: 'unknown', label: 'Unknown', summary: 'Awaiting first check' },
 } as const;
 
-export function MonitorDashboard({ monitors, timeline, demo = false, newerHref, olderHref, latestHref }: {
+export function MonitorDashboard({ monitors, timeline, demo = false, downtimeChart, newerHref, olderHref, latestHref }: {
   monitors: readonly DashboardMonitor[];
   timeline: readonly TimelineIncident[];
   demo?: boolean;
+  downtimeChart?: ReactNode;
   newerHref?: string;
   olderHref?: string;
   latestHref?: string;
@@ -87,11 +90,12 @@ export function MonitorDashboard({ monitors, timeline, demo = false, newerHref, 
                   <th scope="col" role="columnheader">Latest status</th>
                   <th scope="col" role="columnheader">Latency</th>
                   <th scope="col" role="columnheader">Last check</th>
+                  {!demo && <th scope="col" role="columnheader">Recorded downtime (24h)</th>}
                   {!demo && <th scope="col" role="columnheader">Schedule</th>}
                 </tr>
               </thead>
               <tbody role="rowgroup">
-                {monitors.map(({ name, check, schedule }) => {
+                {monitors.map(({ name, check, downtimeMs = 0, schedule }) => {
                   const key = statusOf(check);
                   return (
                     <tr role="row" key={name}>
@@ -112,6 +116,10 @@ export function MonitorDashboard({ monitors, timeline, demo = false, newerHref, 
                         <span className="mobile-label" aria-hidden="true">Last check</span>
                         {check ? <Timestamp value={check.checkedAt} /> : '—'}
                       </td>
+                      {!demo && <td role="cell">
+                        <span className="mobile-label" aria-hidden="true">Recorded downtime (24h)</span>
+                        {formatDowntime(downtimeMs)}
+                      </td>}
                       {!demo && <td className="schedule-cell" role="cell">{schedule}</td>}
                     </tr>
                   );
@@ -120,6 +128,8 @@ export function MonitorDashboard({ monitors, timeline, demo = false, newerHref, 
             </table>
           )}
         </section>
+
+        {downtimeChart}
 
         <section className="panel incidents" aria-labelledby="incident-title">
           <h2 id="incident-title">Incident timeline</h2>

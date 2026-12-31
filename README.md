@@ -34,6 +34,9 @@ Run `npm run dev` and open [the local dashboard](http://127.0.0.1:3000). It refr
 
 The summary counts enabled, current monitors. Paused and archived targets remain visible in the monitor table and incident history. The incident timeline shows 20 entries per page.
 
+The local dashboard shows recorded downtime over the last 24 hours for each monitor. It counts time when at least one incident was open, including unresolved incidents up to the current time. A value of zero means no recorded incident overlapped the window.
+The hourly chart shows affected monitors on a shared 0–60 minute scale. Each bar represents one hour of the rolling window.
+
 Open [the demo preview](http://127.0.0.1:3000/demo) to see the read-only sample dashboard.
 
 ## Incidents and alerts
