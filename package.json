@@ -1,0 +1,39 @@
+{
+  "name": "incidenthub",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "next dev --hostname 127.0.0.1",
+    "build": "next build",
+    "build:demo": "next build demo",
+    "start": "next start --hostname 127.0.0.1",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "node --env-file=.env src/seed.ts",
+    "check": "node --env-file=.env src/cli.ts",
+    "worker": "node --env-file=.env src/worker.ts",
+    "fixture": "node test/fixture.ts",
+    "test": "node --env-file=.env --test test/check.test.ts test/scheduler.test.ts test/incidents.test.ts test/alerts.test.ts",
+    "test:demo": "node --env-file=.env --test test/demo.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "next": "16.5.3",
+    "nodemailer": "11.4.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/nodemailer": "8.0.2",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "prisma": "6.19.3",
+    "typescript": "5.9.3"
+  }
+}

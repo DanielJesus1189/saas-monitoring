@@ -1,0 +1,12 @@
+# IncidentHub
+
+Strict TypeScript, PostgreSQL, Prisma, standalone Node.js worker. Add Next.js App Router and React in P4. One repo. Use trusted server-configured targets only. Disable redirects. Keep writes local until authenticated.
+
+Implement one unchecked phase per run. Read relevant files only. Reuse existing tools. Skip unrelated refactors, future scaffolding and UI polish before P6. Run focused tests and typecheck. Check off only on success. Stop after one phase. Report result, verification and blockers in ≤50 words. Skip code dumps.
+
+- [x] P1 — One check. Set up local Postgres, migration, Monitor and Check. Seed one trusted target. CLI runs one GET with 5s timeout. Persist time, latency, HTTP status or error and success (2xx). Test 200, 500 and timeout against a local fixture. Document run commands.
+- [x] P2 — Scheduling. One worker checks enabled monitors every 60s. Persist next due time. Prevent overlapping runs per monitor. Test pause and restart with a fake clock.
+- [x] P3 — Incidents. After three consecutive failures open one incident. Resolve on first success. Persist transitions atomically. Enforce one open incident per monitor in Postgres. Test fail/fail/pass, fail×4/pass and replay of the same check.
+- [x] P4 — Local dashboard. Plain table with latest status, latency, last check, incident timeline and pause/resume. Poll every 15s. Show unknown before first check. Verify outage and recovery in browser.
+- [x] P5 — Alerts. Email a configured recipient on open and resolution. Deduplicate by incident and event. Test retries with a fake sender.
+- [x] P6 — Portfolio demo. Polish responsive UI. Add read-only public view using demo data, no target URLs or controls. Test anonymous writes are blocked. Add CI, setup guide, architecture diagram and deployment instructions. Stop before publishing.

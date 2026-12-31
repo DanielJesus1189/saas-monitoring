@@ -1,0 +1,63 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Monitor {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  url         String
+  enabled     Boolean  @default(true)
+  nextCheckAt DateTime @default(now()) @db.Timestamptz(3)
+  checks      Check[]
+  incidents   Incident[]
+
+  @@index([enabled, nextCheckAt, id])
+}
+
+model Check {
+  id         Int      @id @default(autoincrement())
+  monitorId  Int
+  monitor    Monitor  @relation(fields: [monitorId], references: [id])
+  checkedAt  DateTime @db.Timestamptz(3)
+  latencyMs  Int
+  httpStatus Int?
+  error      String?
+  success    Boolean
+
+  @@index([monitorId, checkedAt])
+  @@index([monitorId, id])
+}
+
+model Incident {
+  id         Int       @id @default(autoincrement())
+  monitorId  Int
+  monitor    Monitor   @relation(fields: [monitorId], references: [id])
+  openedAt   DateTime  @db.Timestamptz(3)
+  resolvedAt DateTime? @db.Timestamptz(3)
+  alerts     Alert[]
+
+  @@index([monitorId, openedAt])
+}
+
+enum AlertEvent {
+  OPENED
+  RESOLVED
+}
+
+model Alert {
+  id            String     @id @default(uuid()) @db.Uuid
+  incidentId    Int
+  incident      Incident   @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  event         AlertEvent
+  attempts      Int        @default(0)
+  nextAttemptAt DateTime   @default(now()) @db.Timestamptz(3)
+  sentAt        DateTime?  @db.Timestamptz(3)
+
+  @@unique([incidentId, event])
+  @@index([sentAt, nextAttemptAt])
+}
