@@ -26,6 +26,11 @@ export async function deliverDueAlert(db: PrismaClient, send: AlertSender, now =
       JOIN "Incident" incident ON incident."id" = alert."incidentId"
       JOIN "Monitor" monitor ON monitor."id" = incident."monitorId"
       WHERE alert."sentAt" IS NULL AND alert."nextAttemptAt" <= ${now()}
+        AND (alert."event" = 'OPENED' OR NOT EXISTS (
+          SELECT 1 FROM "Alert" opening
+          WHERE opening."incidentId" = alert."incidentId"
+            AND opening."event" = 'OPENED' AND opening."sentAt" IS NULL
+        ))
       ORDER BY alert."nextAttemptAt", alert."incidentId", alert."event"
       LIMIT 1
       FOR NO KEY UPDATE OF alert SKIP LOCKED

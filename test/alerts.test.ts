@@ -34,17 +34,26 @@ test('retries with a stable message ID after restart and delivers both events on
   assert.equal((await stored()).sentAt, null);
   assert.equal((await stored()).nextAttemptAt.getTime(), initialTime + 30_000);
 
+  time += 1;
+  const resolvedAt = now();
+  const resolved = await db.incident.update({
+    where: { id: incident.id },
+    data: { resolvedAt, alerts: { create: { event: 'RESOLVED', nextAttemptAt: resolvedAt } } },
+    include: { alerts: { where: { event: 'RESOLVED' } } },
+  });
+
   const restarted = new PrismaClient({ datasourceUrl });
   try {
-    time += 29_999;
+    time = initialTime + 29_999;
     await deliverDueAlert(restarted, send, now);
     assert.equal(messages.length, 1);
     time += 1;
     await deliverDueAlert(restarted, send, now);
     assert.equal(messages.length, 2);
     assert.equal((await stored()).nextAttemptAt.getTime(), time + 60_000);
-    time += 60_000;
     await deliverDueAlert(restarted, send, now);
+    assert.equal(messages.length, 2);
+    time += 60_000;
     await deliverDueAlert(restarted, send, now);
     assert.equal((await stored()).attempts, 3);
     assert.deepEqual((await stored()).sentAt, now());
@@ -54,17 +63,11 @@ test('retries with a stable message ID after restart and delivers both events on
     };
     assert.deepEqual(messages, [openingMessage, openingMessage, openingMessage]);
 
-    time += 1;
-    const resolved = await db.incident.update({
-      where: { id: incident.id },
-      data: { resolvedAt: now(), alerts: { create: { event: 'RESOLVED', nextAttemptAt: now() } } },
-      include: { alerts: { where: { event: 'RESOLVED' } } },
-    });
     await deliverDueAlert(restarted, send, now);
     await deliverDueAlert(restarted, send, now);
     assert.equal(messages.length, 4);
     assert.deepEqual(messages[3], {
-      ...openingMessage, id: resolved.alerts[0].id, event: 'RESOLVED', occurredAt: now(),
+      ...openingMessage, id: resolved.alerts[0].id, event: 'RESOLVED', occurredAt: resolvedAt,
     });
   } finally {
     await restarted.$disconnect();
@@ -84,6 +87,10 @@ test('a concurrent worker skips an alert while the sender is in flight', { timeo
         },
       },
     },
+  });
+  await db.incident.update({
+    where: { id: created.incidentId },
+    data: { resolvedAt: now(), alerts: { create: { event: 'RESOLVED', nextAttemptAt: now() } } },
   });
   const started = Promise.withResolvers<string>();
   const release = Promise.withResolvers<void>();
