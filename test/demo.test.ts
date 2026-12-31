@@ -4,6 +4,8 @@ import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { Prisma } from '@prisma/client';
+import { dashboardMonitorsQuery } from '../app/dashboard-monitors.ts';
 import { createTestDatabase } from './database.ts';
 
 const database = createTestDatabase();
@@ -101,18 +103,37 @@ test('anonymous requests cannot update scheduling, and the local form action sti
   await database.db.monitor.delete({ where: { id: monitor.id } });
 });
 
-test('live counts exclude paused and archived monitors while their incident history is paginated', async () => {
+test('dashboard shows the highest-id check per monitor and paginates incident history', async () => {
   const { db } = database;
   const openedAt = new Date('2029-01-01T10:00:00Z');
-  const createMonitor = (name: string, enabled: boolean, success: boolean) => db.monitor.create({
-    data: {
-      name, enabled, url: privateTarget,
-      checks: { create: { success, httpStatus: success ? 200 : 500, checkedAt: openedAt, latencyMs: 5 } },
-    },
+  const createMonitor = (name: string, enabled: boolean) => db.monitor.create({
+    data: { name, enabled, url: privateTarget },
   });
-  await createMonitor('Live target', true, true);
-  const paused = await createMonitor('Paused target', false, false);
-  const archived = await createMonitor('default-history-99', true, false);
+  const live = await createMonitor('Live target', true);
+  const paused = await createMonitor('Paused target', false);
+  const archived = await createMonitor('default-history-99', true);
+  await createMonitor('Unchecked target', true);
+  const latestAt = new Date('2028-12-31T10:00:00Z');
+  await db.check.createMany({
+    data: [live, paused, archived].flatMap(({ id }) => Array.from({ length: 2_000 }, () => ({
+      monitorId: id, success: false, httpStatus: 500, checkedAt: openedAt, latencyMs: 5,
+    }))),
+  });
+  await db.check.createMany({
+    data: [
+      { monitorId: live.id, success: true, httpStatus: 200, checkedAt: latestAt, latencyMs: 7 },
+      { monitorId: paused.id, success: false, httpStatus: null, checkedAt: latestAt, latencyMs: 9 },
+      { monitorId: archived.id, success: false, httpStatus: 503, checkedAt: latestAt, latencyMs: 11 },
+    ],
+  });
+  await db.$executeRaw`ANALYZE "Monitor", "Check"`;
+  const plan = await db.$queryRaw<{ 'QUERY PLAN': string }[]>(
+    Prisma.sql`EXPLAIN ANALYZE ${dashboardMonitorsQuery}`,
+  );
+  const planText = plan.map((row) => row['QUERY PLAN']).join('\n');
+  assert.match(planText, /Limit .*actual.*rows=1.*loops=4/);
+  assert.match(planText, /Index Scan Backward using "Check_monitorId_id_idx"/);
+
   const results = await db.incident.createManyAndReturn({
     data: Array.from({ length: 43 }, (_, index) => ({
       monitorId: index % 2 ? paused.id : archived.id,
@@ -133,9 +154,13 @@ test('live counts exclude paused and archived monitors while their incident hist
     return [...list.matchAll(/Resolved <time datetime="([^"]+)"/gi)].map((match) => match[1]);
   };
   const first = await render('/');
-  assert.deepEqual([...first.matchAll(/<dd>(\d+)<\/dd>/g)].map((match) => match[1]), ['1', '0', '0']);
-  assert.match(first, />Paused<\/span>/);
-  assert.match(first, /Archived/);
+  assert.deepEqual([...first.matchAll(/<dd>(\d+)<\/dd>/g)].map((match) => match[1]), ['1', '0', '1']);
+  const monitorRows = new Map([...first.matchAll(/role="rowheader">([^<]+)<\/th>(.*?)<\/tr>/gs)]
+    .map(([, name, row]) => [name, row]));
+  assert.match(monitorRows.get('Live target') ?? '', /HTTP 200.*7 ms.*2028-12-31T10:00:00\.000Z/s);
+  assert.match(monitorRows.get('Paused target') ?? '', /Request failed.*9 ms.*>Paused<\/span>/s);
+  assert.match(monitorRows.get('default-history-99') ?? '', /HTTP 503.*11 ms.*Archived/s);
+  assert.match(monitorRows.get('Unchecked target') ?? '', />Unknown<\/span>/);
   assert.deepEqual(timeline(first), expected.slice(0, 20));
   const older = first.match(/href="([^"]+)">Older incidents/);
   assert.ok(older);

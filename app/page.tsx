@@ -1,4 +1,5 @@
 import { DashboardPoller, ScheduleControl } from './dashboard-controls.tsx';
+import { listDashboardMonitors } from './dashboard-monitors.ts';
 import { db } from './db.ts';
 import { MonitorDashboard } from '../ui/monitor-dashboard.tsx';
 import { historyPrefix } from '../src/monitor.ts';
@@ -21,30 +22,18 @@ export default async function Dashboard({ searchParams }: {
   const newer = older === undefined ? cursorId(params.newer) : undefined;
   const cursor = older ?? newer;
   const order = newer === undefined ? 'desc' : 'asc';
-  const [monitors, incidents] = await Promise.all([db.monitor.findMany({
-    orderBy: { name: 'asc' },
-    select: {
-      id: true,
-      name: true,
-      enabled: true,
-      checks: {
-        orderBy: { id: 'desc' },
-        take: 1,
-        select: { success: true, httpStatus: true, latencyMs: true, checkedAt: true },
-      },
-    },
-  }), db.incident.findMany({
+  const [monitors, incidents] = await Promise.all([listDashboardMonitors(db), db.incident.findMany({
     orderBy: [{ openedAt: order }, { id: order }],
     ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),
     take: pageSize + 1,
     select: { id: true, openedAt: true, resolvedAt: true, monitor: { select: { name: true } } },
   })]);
 
-  const dashboardMonitors = monitors.map(({ id, name, enabled, checks: [check] }) => {
+  const dashboardMonitors = monitors.map(({ id, name, enabled, check }) => {
     const historical = name.startsWith(historyPrefix);
     return {
       name,
-      check: check ?? null,
+      check,
       live: enabled && !historical,
       schedule: historical ? 'Archived' : <ScheduleControl id={id} name={name} enabled={enabled} />,
     };
