@@ -17,7 +17,7 @@ To preview the export on your machine with Python installed, run `python -m http
 
 On the monitoring host, use the [local setup guide](../README.md#local-setup) to configure PostgreSQL and a trusted target. Use private database credentials and keep `.env` on that host. Give the worker access to the configured monitor targets and, when enabled, the configured SMTP server.
 
-Set `DASHBOARD_TOKEN` as described in the [local setup guide](../README.md#local-setup). The private dashboard uses HTTP Basic authentication with this token. Keep the dashboard bound to loopback and use an encrypted SSH tunnel for remote access because Basic authentication does not encrypt credentials. See [RFC 7617](https://www.rfc-editor.org/rfc/rfc7617).
+Configure private HTTP Basic credentials on the dashboard host. Use `DASHBOARD_TOKEN` for the default tenant and `DASHBOARD_TENANTS` for additional tenants. The worker checks monitors for every tenant and uses the platform-wide alert recipient. See the [local setup guide](../README.md#local-setup). Keep the dashboard bound to loopback and use an encrypted SSH tunnel for remote access because Basic authentication does not encrypt credentials. See [RFC 7617](https://www.rfc-editor.org/rfc/rfc7617).
 
 Set `MONITOR_ALLOWED_ORIGINS` on the dashboard host to enable registration for trusted HTTP(S) origins. List each origin with its scheme, host, and port for exact matching. Trust every listed origin's DNS and service to be reachable by the worker. Removing an origin disables future registrations for it. Pause its saved monitors in the dashboard to stop scheduled checks.
 

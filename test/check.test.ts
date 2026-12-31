@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { after, test } from 'node:test';
-import { PrismaClient } from '@prisma/client';
+import { after, before, test } from 'node:test';
 import { runCheck } from '../src/check.ts';
+import { createTestDatabase } from './database.ts';
 import { createFixture } from './fixture.ts';
 
-const db = new PrismaClient();
+const database = createTestDatabase();
+const { db } = database;
+before(() => database.migrate());
 const fixture = createFixture();
 const requests: string[] = [];
 fixture.on('request', (request) => requests.push(`${request.method} ${request.url}`));
@@ -16,7 +18,7 @@ after(async () => {
     fixture.close((error) => error ? reject(error) : resolve());
     fixture.closeAllConnections();
   });
-  await Promise.all([closed, db.$disconnect()]);
+  await Promise.all([closed, database.close()]);
 });
 await once(fixture, 'listening');
 const address = fixture.address();
@@ -34,7 +36,7 @@ for (const { path, timeoutMs, ...expected } of cases) {
   const label = timeoutMs === undefined ? path : `${path} with a ${timeoutMs} ms timeout`;
   test(`persists the result for GET ${label}`, { timeout: 15_000 }, async () => {
     const monitor = await db.monitor.create({
-      data: { name: randomUUID(), url: `http://127.0.0.1:${address.port}${path}`, enabled: false, timeoutMs },
+      data: { tenantSlug: 'default', name: randomUUID(), url: `http://127.0.0.1:${address.port}${path}`, enabled: false, timeoutMs },
     });
 
     try {

@@ -1,6 +1,6 @@
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
-import { dashboardAuthStatus } from './dashboard-auth.ts';
+import { dashboardIdentity } from './dashboard-auth.ts';
 import { DashboardPoller, MonitorForm, ScheduleControl } from './dashboard-controls.tsx';
 import { listRecordedDowntime } from './dashboard-downtime.ts';
 import { listDashboardMonitors } from './dashboard-monitors.ts';
@@ -22,19 +22,35 @@ function cursorId(value: string | string[] | undefined) {
 export default async function Dashboard({ searchParams }: {
   searchParams: Promise<{ older?: string | string[]; newer?: string | string[] }>;
 }) {
-  if (dashboardAuthStatus((await headers()).get('authorization')) !== 'authorized') notFound();
+  const identity = dashboardIdentity((await headers()).get('authorization'));
+  if (identity.status !== 'authorized') notFound();
+  const { tenantSlug } = identity;
 
   const params = await searchParams;
   const older = cursorId(params.older);
   const newer = older === undefined ? cursorId(params.newer) : undefined;
   const cursor = older ?? newer;
   const order = newer === undefined ? 'desc' : 'asc';
-  const [monitors, incidents, downtime] = await Promise.all([listDashboardMonitors(db), db.incident.findMany({
+  const monitor = { tenantSlug };
+  const anchor = cursor === undefined ? undefined : await db.incident.findUnique({
+    where: { id: cursor, monitor },
+    select: { id: true, openedAt: true },
+  });
+  if (anchor === null) notFound();
+
+  const relative = newer === undefined ? 'lt' : 'gt';
+  const [monitors, incidents, downtime] = await Promise.all([listDashboardMonitors(db, tenantSlug), db.incident.findMany({
+    where: {
+      monitor,
+      ...(anchor && { OR: [
+        { openedAt: { [relative]: anchor.openedAt } },
+        { openedAt: anchor.openedAt, id: { [relative]: anchor.id } },
+      ] }),
+    },
     orderBy: [{ openedAt: order }, { id: order }],
-    ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),
     take: pageSize + 1,
     select: { id: true, openedAt: true, resolvedAt: true, monitor: { select: { name: true } } },
-  }), listRecordedDowntime(db, new Date())]);
+  }), listRecordedDowntime(db, tenantSlug, new Date())]);
 
   const dashboardMonitors = monitors.map(({ id, name, url, enabled, check, ...settings }) => {
     const historical = name.startsWith(historyPrefix);

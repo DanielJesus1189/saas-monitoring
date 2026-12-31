@@ -16,9 +16,9 @@ export function createTestDatabase() {
   return {
     db,
     datasourceUrl,
-    migrate() {
+    migrate(schemaPath?: string) {
       const prisma = fileURLToPath(new URL('../node_modules/prisma/build/index.js', import.meta.url));
-      execFileSync(process.execPath, [prisma, 'migrate', 'deploy'], {
+      execFileSync(process.execPath, [prisma, 'migrate', 'deploy', ...(schemaPath ? ['--schema', schemaPath] : [])], {
         cwd: fileURLToPath(new URL('..', import.meta.url)),
         env: { ...process.env, DATABASE_URL: datasourceUrl },
       });

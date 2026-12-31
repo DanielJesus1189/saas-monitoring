@@ -8,7 +8,7 @@ const database = createTestDatabase();
 const { db, datasourceUrl } = database;
 const initialTime = Date.UTC(2030, 0, 1);
 
-before(database.migrate);
+before(() => database.migrate());
 after(database.close);
 
 test('retries with a stable message ID after restart and delivers both events once', async () => {
@@ -16,7 +16,7 @@ test('retries with a stable message ID after restart and delivers both events on
   const now = () => new Date(time);
   const incident = await db.incident.create({
     data: {
-      monitor: { create: { name: 'Retry target', url: 'http://127.0.0.1/' } },
+      monitor: { create: { tenantSlug: 'default', name: 'Retry target', url: 'http://127.0.0.1/' } },
       openedAt: now(),
     },
   });
@@ -74,7 +74,7 @@ test('retries with a stable message ID after restart and delivers both events on
   }
 });
 
-test('a concurrent worker skips an alert while the sender is in flight', { timeout: 15_000 }, async () => {
+test('the sender delivers a non-default tenant alert and a concurrent worker skips it while in flight', { timeout: 15_000 }, async () => {
   const now = () => new Date(initialTime);
   const created = await db.alert.create({
     data: {
@@ -82,7 +82,13 @@ test('a concurrent worker skips an alert while the sender is in flight', { timeo
       nextAttemptAt: now(),
       incident: {
         create: {
-          monitor: { create: { name: 'Contended target', url: 'http://127.0.0.1/' } },
+          monitor: {
+            create: {
+              tenant: { create: { slug: 'other-team' } },
+              name: 'Contended target',
+              url: 'http://127.0.0.1/',
+            },
+          },
           openedAt: now(),
         },
       },
@@ -92,17 +98,20 @@ test('a concurrent worker skips an alert while the sender is in flight', { timeo
     where: { id: created.incidentId },
     data: { resolvedAt: now(), alerts: { create: { event: 'RESOLVED', nextAttemptAt: now() } } },
   });
-  const started = Promise.withResolvers<string>();
+  const started = Promise.withResolvers<AlertMessage>();
   const release = Promise.withResolvers<void>();
   const first = deliverDueAlert(db, async (message) => {
-    started.resolve(message.id);
+    started.resolve(message);
     await release.promise;
   }, now);
 
   try {
-    assert.equal(await Promise.race([
+    assert.deepEqual(await Promise.race([
       started.promise, first.then(() => assert.fail('Expected a pending delivery')),
-    ]), created.id);
+    ]), {
+      id: created.id, incidentId: created.incidentId, event: 'OPENED',
+      monitorName: 'Contended target', occurredAt: now(),
+    });
     const unexpected: AlertMessage[] = [];
     await deliverDueAlert(db, async (message) => { unexpected.push(message); }, now);
     assert.deepEqual(unexpected, []);

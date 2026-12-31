@@ -7,9 +7,16 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+model Tenant {
+  slug     String    @id
+  monitors Monitor[]
+}
+
 model Monitor {
   id          Int      @id @default(autoincrement())
-  name        String   @unique
+  tenantSlug  String
+  tenant      Tenant   @relation(fields: [tenantSlug], references: [slug])
+  name        String
   url         String
   enabled     Boolean  @default(true)
   nextCheckAt DateTime @default(now()) @db.Timestamptz(3)
@@ -19,6 +26,7 @@ model Monitor {
   checks      Check[]
   incidents   Incident[]
 
+  @@unique([tenantSlug, name])
   @@index([enabled, nextCheckAt, id])
 }
 

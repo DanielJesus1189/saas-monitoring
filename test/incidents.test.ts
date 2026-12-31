@@ -2,19 +2,22 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
-import { after, test, type TestContext } from 'node:test';
-import { Prisma, PrismaClient, type Monitor } from '@prisma/client';
+import { after, before, test, type TestContext } from 'node:test';
+import { Prisma, type Monitor } from '@prisma/client';
 import { runCheck } from '../src/check.ts';
 import { applyIncidentTransition } from '../src/incidents.ts';
+import { createTestDatabase } from './database.ts';
 
-const db = new PrismaClient();
+const database = createTestDatabase();
+const { db } = database;
+before(() => database.migrate());
 let status = 200;
 const fixture = createServer((_request, response) => response.writeHead(status).end());
 fixture.listen(0, '127.0.0.1');
 after(async () => {
   const closed = once(fixture.close(), 'close');
   fixture.closeAllConnections();
-  await Promise.all([closed, db.$disconnect()]);
+  await Promise.all([closed, database.close()]);
 });
 await once(fixture, 'listening');
 const address = fixture.address();
@@ -23,7 +26,7 @@ const target = `http://127.0.0.1:${address.port}/`;
 
 async function createMonitor(t: TestContext, failureThreshold?: number) {
   const monitor = await db.monitor.create({
-    data: { name: randomUUID(), url: target, enabled: false, failureThreshold },
+    data: { tenantSlug: 'default', name: randomUUID(), url: target, enabled: false, failureThreshold },
   });
   const where = { monitorId: monitor.id };
   t.after(() => db.$transaction([

@@ -6,7 +6,7 @@ type MonitorRow = Pick<Monitor, 'id' | 'name' | 'url' | 'enabled'> & MonitorSett
   [Field in keyof LatestCheck]: LatestCheck[Field] | null;
 };
 
-export const dashboardMonitorsQuery = Prisma.sql`
+export const dashboardMonitorsQuery = (tenantSlug: string) => Prisma.sql`
   SELECT monitor.id, monitor.name, monitor.url, monitor.enabled,
          monitor."intervalSeconds", monitor."timeoutMs", monitor."failureThreshold",
          latest.success, latest."httpStatus", latest."latencyMs", latest."checkedAt"
@@ -18,11 +18,12 @@ export const dashboardMonitorsQuery = Prisma.sql`
     ORDER BY c.id DESC
     LIMIT ${1}
   ) AS latest ON true
+  WHERE monitor."tenantSlug" = ${tenantSlug}
   ORDER BY monitor.name ASC
 `;
 
-export async function listDashboardMonitors(db: PrismaClient) {
-  const rows = await db.$queryRaw<MonitorRow[]>(dashboardMonitorsQuery);
+export async function listDashboardMonitors(db: PrismaClient, tenantSlug: string) {
+  const rows = await db.$queryRaw<MonitorRow[]>(dashboardMonitorsQuery(tenantSlug));
   return rows.map(({ success, httpStatus, latencyMs, checkedAt, ...monitor }) => ({
     ...monitor,
     check: success === null || latencyMs === null || checkedAt === null

@@ -1,12 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { dashboardAuthStatus } from './app/dashboard-auth.ts';
+import { dashboardIdentity } from './app/dashboard-auth.ts';
 
 export function proxy(request: NextRequest) {
   if (request.nextUrl.pathname === '/') {
-    const status = dashboardAuthStatus(request.headers.get('authorization'));
+    const { status } = dashboardIdentity(request.headers.get('authorization'));
     const headers = new Headers({ 'Cache-Control': 'private, no-store' });
     if (status === 'unconfigured') {
-      return new Response('Set DASHBOARD_TOKEN to enable the private dashboard.', { status: 503, headers });
+      return new Response('Set DASHBOARD_TOKEN or DASHBOARD_TENANTS to valid credentials to enable the private dashboard.', { status: 503, headers });
     }
     if (status === 'unauthorized') {
       headers.set('WWW-Authenticate', 'Basic realm="IncidentHub"');

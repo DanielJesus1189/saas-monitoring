@@ -51,7 +51,7 @@ test('preserves the due time across restart and skips paused monitors', async ()
   let time = start;
   const clock = { now: () => new Date(time) };
   const { id } = await db.monitor.create({
-    data: { name: 'scheduled', url: target, nextCheckAt: clock.now() },
+    data: { tenantSlug: 'default', name: 'scheduled', url: target, nextCheckAt: clock.now() },
   });
   const dueTime = async () => {
     const monitor = await db.monitor.findUniqueOrThrow({ where: { id } });
@@ -98,7 +98,7 @@ test('a concurrent worker skips a monitor while its request is in flight', { tim
   const now = new Date(Date.UTC(2030, 0, 1));
   const clock = { now: () => now };
   const { id } = await db.monitor.create({
-    data: { name: 'contended', url: target, nextCheckAt: now },
+    data: { tenantSlug: 'default', name: 'contended', url: target, nextCheckAt: now },
   });
   const arrived = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
@@ -122,14 +122,15 @@ test('a concurrent worker skips a monitor while its request is in flight', { tim
   assert.equal(requests, 1);
 });
 
-test('uses independent check intervals for monitors due at the same time', async () => {
+test('uses independent check intervals for monitors across tenants due at the same time', async () => {
   const start = Date.UTC(2030, 0, 1);
   let time = start;
   const clock = { now: () => new Date(time) };
+  await db.tenant.create({ data: { slug: 'other-team' } });
   await db.monitor.createMany({
     data: [
-      { name: 'fast', url: target, nextCheckAt: clock.now(), intervalSeconds: 10 },
-      { name: 'slow', url: target, nextCheckAt: clock.now(), intervalSeconds: 90 },
+      { tenantSlug: 'default', name: 'fast', url: target, nextCheckAt: clock.now(), intervalSeconds: 10 },
+      { tenantSlug: 'other-team', name: 'slow', url: target, nextCheckAt: clock.now(), intervalSeconds: 90 },
     ],
   });
   await runDueChecks(db, clock);
@@ -137,6 +138,10 @@ test('uses independent check intervals for monitors due at the same time', async
   time += 10_000;
   await runDueChecks(db, clock);
   assert.equal(requests, 3);
-  const monitors = await db.monitor.findMany({ orderBy: { name: 'asc' }, select: { nextCheckAt: true } });
+  const monitors = await db.monitor.findMany({
+    orderBy: { name: 'asc' },
+    select: { nextCheckAt: true, _count: { select: { checks: { where: { success: true } } } } },
+  });
   assert.deepEqual(monitors.map(({ nextCheckAt }) => nextCheckAt.getTime()), [start + 20_000, start + 90_000]);
+  assert.deepEqual(monitors.map(({ _count }) => _count.checks), [2, 1]);
 });

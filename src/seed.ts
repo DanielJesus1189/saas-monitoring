@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { historyPrefix, monitorName, monitorSettings, parseMonitorSetting } from './monitor.ts';
+import { defaultTenantSlug as tenantSlug } from './tenant.ts';
 
 function readSetting(name: string, { min, max }: { min: number; max: number }): number | undefined {
   const raw = process.env[name]?.trim();
@@ -32,14 +33,14 @@ try {
   await db.$transaction(async (tx) => {
     // Serialize seeds even when the default monitor has not been created yet.
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(615309, 1)`;
-    const current = await tx.monitor.findUnique({ where: { name: monitorName } });
+    const current = await tx.monitor.findUnique({ where: { tenantSlug_name: { tenantSlug, name: monitorName } } });
     if (current?.url === url.href) {
       await tx.monitor.update({ where: { id: current.id }, data: settings });
       return;
     }
 
     const previous = await tx.monitor.findFirst({
-      where: { url: url.href, name: { startsWith: historyPrefix } },
+      where: { tenantSlug, url: url.href, name: { startsWith: historyPrefix } },
     });
     if (current) {
       await tx.monitor.update({
@@ -54,7 +55,7 @@ try {
         data: { name: monitorName, enabled: true, nextCheckAt: new Date(), ...settings },
       });
     } else {
-      await tx.monitor.create({ data: { name: monitorName, url: url.href, ...settings } });
+      await tx.monitor.create({ data: { tenantSlug, name: monitorName, url: url.href, ...settings } });
     }
   }, { timeout: 15_000 });
 } finally {

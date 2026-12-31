@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';
+import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -17,9 +20,9 @@ const command = (script: string, url?: string, settings: Record<string, string> 
       MONITOR_INTERVAL_SECONDS: '', MONITOR_TIMEOUT_MS: '', MONITOR_FAILURE_THRESHOLD: '', ...settings,
     },
   });
-const current = () => db.monitor.findUniqueOrThrow({ where: { name: 'default' } });
+const current = () => db.monitor.findUniqueOrThrow({ where: { tenantSlug_name: { tenantSlug: 'default', name: 'default' } } });
 
-before(database.migrate);
+before(() => database.migrate());
 after(database.close);
 
 test('switches targets without sharing history and reseeds a URL idempotently', async (t) => {
@@ -88,4 +91,68 @@ test('applies bounded settings to one target and preserves omitted settings on r
     await assert.rejects(db.monitor.update({ where: { id: configured.id }, data }), /check constraint/i);
   }
   assert.deepEqual(await current(), updated);
+});
+
+test('seed and CLI select only the default tenant when monitor names overlap', async (t) => {
+  const fixture = createFixture();
+  fixture.listen(0, '127.0.0.1');
+  t.after(() => new Promise<void>((resolve) => fixture.close(() => resolve())));
+  await once(fixture, 'listening');
+  const address = fixture.address();
+  assert.ok(address && typeof address !== 'string');
+  const url = `http://127.0.0.1:${address.port}/`;
+  const other = await db.monitor.create({
+    data: { tenant: { create: { slug: 'other-team' } }, name: 'default', url },
+  });
+  const archived = await db.monitor.create({
+    data: { tenantSlug: other.tenantSlug, name: 'default-history-foreign', url, enabled: false },
+  });
+  await command('seed', url);
+  const selected = await current();
+  assert.equal(selected.url, url);
+  await command('cli');
+  assert.equal(await db.check.count({ where: { monitorId: selected.id } }), 1);
+  assert.equal(await db.check.count({ where: { monitorId: other.id } }), 0);
+  assert.deepEqual(await db.monitor.findUnique({ where: { id: other.id } }), other);
+  assert.deepEqual(await db.monitor.findUnique({ where: { id: archived.id } }), archived);
+});
+
+test('migration backfills existing monitors without changing their history', async (t) => {
+  const legacy = createTestDatabase();
+  t.after(legacy.close);
+  const staged = await mkdtemp(join(tmpdir(), 'incidenthub-migration-'));
+  t.after(() => rm(staged, { recursive: true, force: true }));
+  const source = fileURLToPath(new URL('../prisma/', import.meta.url));
+  await cp(source, staged, {
+    recursive: true,
+    filter: (path) => {
+      const name = basename(path);
+      return !/^\d{14}_/.test(name) || name <= '20261231000000_monitor_settings';
+    },
+  });
+  legacy.migrate(join(staged, 'schema.prisma'));
+  const archivedName = 'default-history-1';
+  const url = 'http://127.0.0.1/legacy';
+  const [monitor] = await legacy.db.$queryRaw<{ id: number }[]>`
+    INSERT INTO "Monitor" ("name", "url", "enabled", "intervalSeconds")
+    VALUES (${archivedName}, ${url}, false, 120) RETURNING id
+  `;
+  const checkedAt = new Date('2026-01-01T10:00:00Z');
+  const check = await legacy.db.check.create({
+    data: { monitorId: monitor.id, checkedAt, latencyMs: 42, httpStatus: 500, success: false },
+  });
+  const incident = await legacy.db.incident.create({ data: { monitorId: monitor.id, openedAt: checkedAt } });
+  const alert = await legacy.db.alert.create({ data: { incidentId: incident.id, event: 'OPENED', attempts: 2 } });
+
+  legacy.migrate();
+  const stored = await legacy.db.monitor.findUniqueOrThrow({
+    where: { tenantSlug_name: { tenantSlug: 'default', name: archivedName } },
+    include: { checks: true, incidents: { include: { alerts: true } } },
+  });
+  assert.equal(stored.id, monitor.id);
+  assert.equal(stored.url, url);
+  assert.equal(stored.enabled, false);
+  assert.equal(stored.intervalSeconds, 120);
+  assert.deepEqual(stored.checks, [check]);
+  assert.deepEqual(stored.incidents, [{ ...incident, alerts: [alert] }]);
 });

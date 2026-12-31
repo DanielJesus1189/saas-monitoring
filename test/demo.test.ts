@@ -15,8 +15,14 @@ const database = createTestDatabase();
 const privateTarget = 'http://127.0.0.1:38001/private-verification-target';
 const allowedOrigins = 'https://status.example, http://127.0.0.1:38001';
 const token = randomBytes(32).toString('hex');
-const credentials = (password: string) => `Basic ${Buffer.from(`operator:${password}`).toString('base64')}`;
+const tenantSlug = 'default';
+const teamSlug = 'north-team';
+const teamToken = randomBytes(32).toString('hex');
+const credentials = (password: string, username = 'operator') =>
+  `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
 const operator = { Authorization: credentials(token) };
+const team = { Authorization: credentials(teamToken, `operator@${teamSlug}`) };
+const tenants = JSON.stringify({ [teamSlug]: teamToken });
 let stopMainDashboard: (() => Promise<void>) | undefined;
 let origin: string;
 
@@ -34,7 +40,7 @@ async function stopDashboard(server: ChildProcess) {
 }
 
 async function startDashboard(dashboardToken: string, onStop: (stop: () => Promise<void>) => void,
-  monitorOrigins = allowedOrigins) {
+  monitorOrigins = allowedOrigins, dashboardTenants = '') {
   const ready = Promise.withResolvers<string>();
   const next = fileURLToPath(new URL('../node_modules/next/dist/bin/next', import.meta.url));
   const server = spawn(process.execPath, [next, 'start', '--hostname', '127.0.0.1', '--port', '0'], {
@@ -42,7 +48,7 @@ async function startDashboard(dashboardToken: string, onStop: (stop: () => Promi
     env: {
       ...process.env, NODE_ENV: 'production',
       DATABASE_URL: database.datasourceUrl, DASHBOARD_TOKEN: dashboardToken,
-      MONITOR_ALLOWED_ORIGINS: monitorOrigins,
+      MONITOR_ALLOWED_ORIGINS: monitorOrigins, DASHBOARD_TENANTS: dashboardTenants,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -60,7 +66,7 @@ async function startDashboard(dashboardToken: string, onStop: (stop: () => Promi
 
 before(async () => {
   database.migrate();
-  origin = await startDashboard(token, (stop) => { stopMainDashboard = stop; });
+  origin = await startDashboard(token, (stop) => { stopMainDashboard = stop; }, allowedOrigins, tenants);
 }, { timeout: 20_000 });
 
 after(async () => {
@@ -81,6 +87,12 @@ function assertReadOnlyDemo(html: string) {
   assert.doesNotMatch(html, /<(?:form|button|input)\b|private-verification-target|\$ACTION_/i);
 }
 
+function resolvedIncidentTimes(html: string) {
+  const list = html.match(/<h2 id="incident-title".*?<ol>(.*?)<\/ol>/s)?.[1];
+  assert.ok(list);
+  return [...list.matchAll(/Resolved <time datetime="([^"]+)"/gi)].map((match) => match[1]);
+}
+
 test('public demo is exported without scheduling controls or server actions', async () => {
   const html = await readFile(new URL('../demo/out/index.html', import.meta.url), 'utf8');
   assertReadOnlyDemo(html);
@@ -99,7 +111,7 @@ test('the private dashboard fails closed when credentials are missing from confi
 
 test('only an authenticated local operator can read the dashboard and update scheduling', async () => {
   const monitor = await database.db.monitor.create({
-    data: { name: 'Private verification monitor', url: privateTarget },
+    data: { tenantSlug, name: 'Private verification monitor', url: privateTarget },
   });
   const { node } = JSON.parse(await readFile(new URL('../.next/server/server-reference-manifest.json', import.meta.url), 'utf8'));
   const action = Object.keys(node).find((id) => node[id].exportedName === 'setMonitorEnabled');
@@ -186,7 +198,7 @@ test('dashboard shows the highest-id check per monitor and paginates incident hi
   const { db } = database;
   const openedAt = new Date('2029-01-01T10:00:00Z');
   const createMonitor = (name: string, enabled: boolean) => db.monitor.create({
-    data: { name, enabled, url: privateTarget },
+    data: { tenantSlug, name, enabled, url: privateTarget },
   });
   const live = await createMonitor('Live target', true);
   const paused = await createMonitor('Paused target', false);
@@ -207,7 +219,7 @@ test('dashboard shows the highest-id check per monitor and paginates incident hi
   });
   await db.$executeRaw`ANALYZE "Monitor", "Check"`;
   const plan = await db.$queryRaw<{ 'QUERY PLAN': string }[]>(
-    Prisma.sql`EXPLAIN ANALYZE ${dashboardMonitorsQuery}`,
+    Prisma.sql`EXPLAIN ANALYZE ${dashboardMonitorsQuery(tenantSlug)}`,
   );
   const planText = plan.map((row) => row['QUERY PLAN']).join('\n');
   assert.match(planText, /Limit .*actual.*rows=1.*loops=4/);
@@ -227,11 +239,6 @@ test('dashboard shows the highest-id check per monitor and paginates incident hi
     assert.equal(response.status, 200);
     return response.text();
   };
-  const timeline = (html: string) => {
-    const list = html.match(/<h2 id="incident-title".*?<ol>(.*?)<\/ol>/s)?.[1];
-    assert.ok(list);
-    return [...list.matchAll(/Resolved <time datetime="([^"]+)"/gi)].map((match) => match[1]);
-  };
   const first = await render('/');
   assert.deepEqual([...first.matchAll(/<dd>(\d+)<\/dd>/g)].map((match) => match[1]), ['1', '0', '1']);
   const monitorRows = new Map([...first.matchAll(/role="rowheader">([^<]+)<\/th>(.*?)<\/tr>/gs)]
@@ -240,19 +247,19 @@ test('dashboard shows the highest-id check per monitor and paginates incident hi
   assert.match(monitorRows.get('Paused target') ?? '', /Request failed.*9 ms.*>Paused<\/span>/s);
   assert.match(monitorRows.get('default-history-99') ?? '', /HTTP 503.*11 ms.*Archived/s);
   assert.match(monitorRows.get('Unchecked target') ?? '', />Unknown<\/span>/);
-  assert.deepEqual(timeline(first), expected.slice(0, 20));
+  assert.deepEqual(resolvedIncidentTimes(first), expected.slice(0, 20));
   const older = first.match(/href="([^"]+)">Older incidents/);
   assert.ok(older);
   const second = await render(older[1]);
-  assert.deepEqual(timeline(second), expected.slice(20, 40));
+  assert.deepEqual(resolvedIncidentTimes(second), expected.slice(20, 40));
   const last = second.match(/href="([^"]+)">Older incidents/);
   assert.ok(last);
   const third = await render(last[1]);
-  assert.deepEqual(timeline(third), expected.slice(40));
+  assert.deepEqual(resolvedIncidentTimes(third), expected.slice(40));
   assert.doesNotMatch(third, />Older incidents<\/a>/);
   const newer = third.match(/href="([^"]+)">Newer incidents/);
   assert.ok(newer);
-  assert.deepEqual(timeline(await render(newer[1])), expected.slice(20, 40));
+  assert.deepEqual(resolvedIncidentTimes(await render(newer[1])), expected.slice(20, 40));
 });
 
 test('recorded downtime clips incident intervals and counts overlapping time once', async () => {
@@ -262,7 +269,7 @@ test('recorded downtime clips incident intervals and counts overlapping time onc
   const at = (seconds: number) => new Date(start + seconds * 1_000);
   const names = ['Overlap target', 'Open target', 'Window end target', 'No downtime target'];
   const monitors = await db.monitor.createManyAndReturn({
-    data: names.map((name) => ({ name, url: privateTarget })),
+    data: names.map((name) => ({ tenantSlug, name, url: privateTarget })),
   });
   const ids = new Map(monitors.map(({ name, id }) => [name, id]));
   const [overlap, open, windowEnd, none] = names.map((name) => {
@@ -283,7 +290,7 @@ test('recorded downtime clips incident intervals and counts overlapping time onc
     ],
   });
 
-  const downtime = await listRecordedDowntime(db, end);
+  const downtime = await listRecordedDowntime(db, tenantSlug, end);
   const overlapDowntime = downtime.get(overlap);
   assert.equal(overlapDowntime?.totalMs, 565_000);
   const expectedHours = Array<number>(24).fill(0);
@@ -307,8 +314,8 @@ test('recorded downtime clips incident intervals and counts overlapping time onc
   assert.equal(chart?.match(/<span title="/g)?.length, 24);
 });
 
-async function readForm(dashboard: string, label: string) {
-  const response = await fetch(dashboard, { headers: operator });
+async function readForm(dashboard: string, label: string, headers = operator) {
+  const response = await fetch(dashboard, { headers });
   assert.equal(response.status, 200);
   const html = await response.text();
   const form = html.split('<form').slice(1).find((part) => part.includes(`aria-label="${label}"`))?.split('</form>')[0];
@@ -370,7 +377,7 @@ test('local dashboard forms register trusted targets and preserve history when e
   const valid = await submit(applyFields(register, values));
   assert.equal(valid.status, 200);
   assert.match(await valid.text(), /Monitor registered/);
-  const registered = await db.monitor.findUniqueOrThrow({ where: { name: registeredName } });
+  const registered = await db.monitor.findUniqueOrThrow({ where: { tenantSlug_name: { tenantSlug, name: registeredName } } });
   assert.equal(registered.url, 'http://127.0.0.1:38001/new-check?q=1');
   assert.equal(registered.enabled, true);
   assert.equal(registered.intervalSeconds, 5);
@@ -406,9 +413,9 @@ test('local dashboard forms register trusted targets and preserve history when e
   assert.deepEqual(await db.check.findUnique({ where: { id: check.id } }), check);
   assert.deepEqual(await db.incident.findUnique({ where: { id: incident.id } }), incident);
 
-  const seeded = await db.monitor.create({ data: { name: 'default', url: privateTarget } });
-  const archived = await db.monitor.findUnique({ where: { name: 'default-history-99' } }) ??
-    await db.monitor.create({ data: { name: 'default-history-99', url: privateTarget, enabled: false } });
+  const seeded = await db.monitor.create({ data: { tenantSlug, name: 'default', url: privateTarget } });
+  const archived = await db.monitor.findUnique({ where: { tenantSlug_name: { tenantSlug, name: 'default-history-99' } } }) ??
+    await db.monitor.create({ data: { tenantSlug, name: 'default-history-99', url: privateTarget, enabled: false } });
   for (const reserved of [seeded, archived]) {
     const response = await submit(applyFields(edit, { monitorId: String(reserved.id), ...newSettings }));
     assert.match(await response.text(), /This monitor is seed-managed/);
@@ -442,4 +449,156 @@ test('registration fails closed if allowed origins are missing or invalid', { ti
       await stop?.();
     }
   }
+});
+
+test('invalid or ambiguous tenant credential configuration fails closed', { timeout: 30_000 }, async () => {
+  for (const [defaultToken, configuration] of [
+    ['', 'invalid-json'],
+    [token, JSON.stringify([])],
+    [token, JSON.stringify({ 'bad slug': teamToken })],
+    [token, JSON.stringify({ [teamSlug]: 'invalid-token' })],
+    [token, JSON.stringify({ default: teamToken })],
+    [token, JSON.stringify({ [teamSlug]: token })],
+    [token, '{"north-team":"' + token + '","north-team":"' + teamToken + '"}'],
+  ]) {
+    let stop: (() => Promise<void>) | undefined;
+    const dashboard = await startDashboard(defaultToken, (close) => { stop = close; }, allowedOrigins, configuration);
+    try {
+      for (const headers of [operator, team]) {
+        const denied = await fetch(dashboard, { headers });
+        assert.equal(denied.status, 503);
+        const body = await denied.text();
+        assert.equal(body.includes(token) || body.includes(teamToken), false);
+      }
+      const demo = await fetch(dashboard + '/demo');
+      assert.equal(demo.status, 200);
+      assertReadOnlyDemo(await demo.text());
+    } finally {
+      await stop?.();
+    }
+  }
+});
+
+test('tenant credentials isolate monitor reads, writes, downtime and incident pagination', { timeout: 20_000 }, async () => {
+  const { db } = database;
+  const name = 'Shared tenant test monitor';
+  const defaultMarker = 'private-default-tenant-target';
+  const teamMarker = 'private-north-tenant-target';
+  const path = (marker: string) => 'https://status.example/' + marker;
+  const tenantHeader = { ...team, 'X-Tenant-Slug': tenantSlug };
+
+  for (const authorization of [credentials(teamToken), credentials(token, 'operator@north-team'),
+    credentials(teamToken, 'operator@unconfigured'), team.Authorization + '=']) {
+    const denied = await fetch(origin, { headers: { Authorization: authorization } });
+    assert.equal(denied.status, 401);
+  }
+  const empty = await fetch(origin + '/?tenant=default', { headers: tenantHeader });
+  assert.equal(empty.status, 200);
+  assert.doesNotMatch(await empty.text(), /Dashboard target|Live target/);
+  assert.equal(await db.tenant.findUnique({ where: { slug: teamSlug } }), null);
+
+  const submit = (body: FormData, headers: typeof operator) =>
+    fetch(origin, { method: 'POST', headers: { ...headers, Origin: origin }, body });
+  const defaultForm = await readForm(origin, 'Register monitor');
+  const teamForm = await readForm(origin, 'Register monitor', team);
+  const values = { name, url: path(defaultMarker), tenantSlug: teamSlug };
+  const defaultResult = await submit(applyFields(defaultForm, values), operator);
+  assert.equal(defaultResult.status, 200);
+  assert.match(await defaultResult.text(), /Monitor registered/);
+  assert.equal(await db.tenant.findUnique({ where: { slug: teamSlug } }), null);
+
+  const teamName = 'North tenant only';
+  const teamValues = { ...values, tenantSlug, url: path(teamMarker) };
+  const teamResults = await Promise.all([
+    submit(applyFields(teamForm, teamValues), tenantHeader),
+    submit(applyFields(teamForm, { ...teamValues, name: teamName }), team),
+  ]);
+  for (const result of teamResults) {
+    assert.equal(result.status, 200);
+    assert.match(await result.text(), /Monitor registered/);
+  }
+  assert.equal(await db.tenant.count({ where: { slug: teamSlug } }), 1);
+  const defaultMonitor = await db.monitor.findUniqueOrThrow({ where: { tenantSlug_name: { tenantSlug, name } } });
+  const teamMonitor = await db.monitor.findUniqueOrThrow({
+    where: { tenantSlug_name: { tenantSlug: teamSlug, name } },
+  });
+  assert.equal(defaultMonitor.url, path(defaultMarker));
+  assert.equal(teamMonitor.url, path(teamMarker));
+  assert.match(await (await submit(applyFields(teamForm, teamValues), team)).text(), /name already exists/);
+
+  const { node } = JSON.parse(await readFile(new URL('../.next/server/server-reference-manifest.json', import.meta.url), 'utf8'));
+  const scheduleAction = Object.keys(node).find((id) => node[id].exportedName === 'setMonitorEnabled');
+  assert.ok(scheduleAction);
+  for (const [own, foreign, headers] of [[defaultMonitor, teamMonitor, operator], [teamMonitor, defaultMonitor, team]] as const) {
+    const before = await db.monitor.findUniqueOrThrow({ where: { id: foreign.id } });
+    const form = await readForm(origin, 'Edit settings for ' + own.name, headers);
+    const edit = (id: number) => submit(applyFields(form, { monitorId: String(id), intervalSeconds: '30' }), headers);
+    const schedule = (id: number) => fetch(origin, {
+      method: 'POST',
+      headers: { ...headers, Origin: origin, 'Next-Action': scheduleAction, 'Content-Type': 'text/plain' },
+      body: JSON.stringify([id, false, null, null]),
+    });
+    assert.match(await (await edit(foreign.id)).text(), /no longer exists/);
+    assert.match(await (await schedule(foreign.id)).text(), /no longer exists/);
+    assert.deepEqual(await db.monitor.findUniqueOrThrow({ where: { id: foreign.id } }), before);
+    assert.match(await (await edit(own.id)).text(), /Monitor settings saved/);
+  }
+
+  const openedAt = new Date(Date.now() - 3_600_000);
+  const defaultIncident = await db.incident.create({
+    data: { monitorId: defaultMonitor.id, openedAt, resolvedAt: new Date(openedAt.getTime() + 8_000) },
+  });
+  const teamIncidents = await db.incident.createManyAndReturn({
+    data: Array.from({ length: 22 }, (_, index) => ({
+      monitorId: teamMonitor.id, openedAt, resolvedAt: new Date(openedAt.getTime() + (60 + index) * 1_000),
+    })),
+  });
+  await db.check.createMany({
+    data: [
+      { monitorId: defaultMonitor.id, success: true, httpStatus: 204, checkedAt: openedAt, latencyMs: 21 },
+      { monitorId: teamMonitor.id, success: false, httpStatus: 502, checkedAt: openedAt, latencyMs: 33 },
+    ],
+  });
+
+  const [defaultPage, teamPage] = await Promise.all([fetch(origin, { headers: operator }), fetch(origin, { headers: team })]);
+  assert.equal(defaultPage.status, 200);
+  assert.equal(teamPage.status, 200);
+  const [defaultHtml, teamHtml] = await Promise.all([defaultPage.text(), teamPage.text()]);
+  assert.match(defaultHtml, /private-default-tenant-target/);
+  assert.match(defaultHtml, /HTTP 204/);
+  assert.doesNotMatch(defaultHtml, /private-north-tenant-target|North tenant only|HTTP 502/);
+  assert.match(teamHtml, /private-north-tenant-target/);
+  assert.match(teamHtml, /North tenant only/);
+  assert.match(teamHtml, /HTTP 502/);
+  assert.doesNotMatch(teamHtml, /private-default-tenant-target|Dashboard target|HTTP 204/);
+  assert.equal(teamHtml.includes(teamToken), false);
+  assert.equal(defaultHtml.includes(token), false);
+
+  const expected = teamIncidents.sort((a, b) => b.id - a.id).map(({ resolvedAt }) => resolvedAt?.toISOString());
+  assert.deepEqual(resolvedIncidentTimes(teamHtml), expected.slice(0, 20));
+  const older = teamHtml.match(/href="([^"]+)">Older incidents/)?.[1];
+  assert.ok(older);
+  const olderPage = await fetch(origin + older, { headers: team });
+  assert.equal(olderPage.status, 200);
+  assert.deepEqual(resolvedIncidentTimes(await olderPage.text()), expected.slice(20));
+  for (const [id, headers] of [[defaultIncident.id, team], [teamIncidents[0].id, operator]] as const) {
+    for (const direction of ['older', 'newer']) {
+      const response = await fetch(origin + '/?' + direction + '=' + id, { headers });
+      assert.equal(response.status, 404);
+      assert.doesNotMatch(await response.text(), /private-default-tenant-target|private-north-tenant-target/);
+    }
+  }
+
+  const [defaultDowntime, teamDowntime] = await Promise.all([
+    listRecordedDowntime(db, tenantSlug, new Date()), listRecordedDowntime(db, teamSlug, new Date()),
+  ]);
+  assert.equal(defaultDowntime.get(defaultMonitor.id)?.totalMs, 8_000);
+  assert.equal(defaultDowntime.has(teamMonitor.id), false);
+  assert.equal(teamDowntime.get(teamMonitor.id)?.totalMs, 81_000);
+  assert.equal(teamDowntime.has(defaultMonitor.id), false);
+  const demo = await fetch(origin + '/demo', { headers: team });
+  assert.equal(demo.status, 200);
+  const demoHtml = await demo.text();
+  assertReadOnlyDemo(demoHtml);
+  assert.doesNotMatch(demoHtml, /Shared tenant test monitor|private-north-tenant-target/);
 });

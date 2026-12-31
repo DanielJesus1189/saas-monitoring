@@ -2,7 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 
 const dayMs = 24 * 60 * 60 * 1_000;
 
-export async function listRecordedDowntime(db: PrismaClient, end: Date) {
+export async function listRecordedDowntime(db: PrismaClient, tenantSlug: string, end: Date) {
   const start = new Date(end.getTime() - dayMs);
   const rows = await db.$queryRaw<{ monitorId: number; hourlyMs: number[] }[]>`
     WITH bounds AS (
@@ -12,8 +12,11 @@ export async function listRecordedDowntime(db: PrismaClient, end: Date) {
         GREATEST(i."openedAt", b.starts_at),
         LEAST(COALESCE(i."resolvedAt", b.ends_at), b.ends_at)
       )) AS periods
-      FROM "Incident" AS i CROSS JOIN bounds AS b
-      WHERE i."openedAt" < b.ends_at
+      FROM "Incident" AS i
+      JOIN "Monitor" AS monitor ON monitor.id = i."monitorId"
+      CROSS JOIN bounds AS b
+      WHERE monitor."tenantSlug" = ${tenantSlug}
+        AND i."openedAt" < b.ends_at
         AND (i."resolvedAt" IS NULL OR i."resolvedAt" > GREATEST(b.starts_at, i."openedAt"))
       GROUP BY i."monitorId"
     )

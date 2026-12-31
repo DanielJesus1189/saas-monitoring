@@ -3,23 +3,25 @@
 import { Prisma } from '@prisma/client';
 import { refresh } from 'next/cache';
 import { headers } from 'next/headers';
-import { dashboardAuthStatus } from './dashboard-auth.ts';
+import { dashboardIdentity } from './dashboard-auth.ts';
 import { db } from './db.ts';
 import { configuredMonitorOrigins, parseMonitorUrl } from './monitor-registration.ts';
 import {
   historyPrefix, isSeedManagedMonitor, MAX_MONITOR_NAME_LENGTH, monitorName, monitorSettings, parseMonitorSetting,
 } from '../src/monitor.ts';
 
-async function monitorWriteError() {
+async function monitorWriteIdentity() {
   const request = await headers();
-  if (dashboardAuthStatus(request.get('authorization')) !== 'authorized') {
-    return 'Operator credentials required.';
+  const identity = dashboardIdentity(request.get('authorization'));
+  if (identity.status !== 'authorized') {
+    return { error: 'Operator credentials required.' } as const;
   }
   const host = request.get('host') ?? '';
   if (!/^(?:127\.0\.0\.1|localhost)(?::\d+)?$/.test(host) ||
       request.get('origin') !== `http://${host}`) {
-    return 'Open the dashboard on the local machine to make changes.';
+    return { error: 'Open the dashboard on the local machine to make changes.' } as const;
   }
+  return identity;
 }
 
 function validMonitorId(id: number) {
@@ -43,8 +45,8 @@ type SettingsResult = { ok: boolean; message: string };
 const invalidSettings = { ok: false, message: 'Enter whole numbers within the stated settings ranges.' };
 
 export async function registerMonitor(_previous: SettingsResult | null, form: FormData): Promise<SettingsResult> {
-  const denied = await monitorWriteError();
-  if (denied) return { ok: false, message: denied };
+  const identity = await monitorWriteIdentity();
+  if ('error' in identity) return { ok: false, message: identity.error };
   if (!(form instanceof FormData)) return { ok: false, message: 'Invalid registration form.' };
 
   const rawName = textField(form, 'name');
@@ -66,7 +68,11 @@ export async function registerMonitor(_previous: SettingsResult | null, form: Fo
   if (!settings) return invalidSettings;
 
   try {
-    await db.monitor.create({ data: { name, url: url.href, ...settings } });
+    const { tenantSlug } = identity;
+    await db.$transaction([
+      db.$executeRaw`INSERT INTO "Tenant" ("slug") VALUES (${tenantSlug}) ON CONFLICT ("slug") DO NOTHING`,
+      db.monitor.create({ data: { tenantSlug, name, url: url.href, ...settings } }),
+    ]);
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return { ok: false, message: 'A monitor with this name already exists.' };
@@ -81,8 +87,8 @@ export async function updateMonitorSettings(
   _previous: SettingsResult | null,
   form: FormData,
 ): Promise<SettingsResult> {
-  const denied = await monitorWriteError();
-  if (denied) return { ok: false, message: denied };
+  const identity = await monitorWriteIdentity();
+  if ('error' in identity) return { ok: false, message: identity.error };
   if (!(form instanceof FormData)) return invalidSettings;
   const rawId = textField(form, 'monitorId');
   const id = Number(rawId);
@@ -93,7 +99,7 @@ export async function updateMonitorSettings(
   if (!settings) return invalidSettings;
 
   const result = await db.monitor.updateMany({
-    where: { id, NOT: [{ name: monitorName }, { name: { startsWith: historyPrefix } }] },
+    where: { id, tenantSlug: identity.tenantSlug, NOT: [{ name: monitorName }, { name: { startsWith: historyPrefix } }] },
     data: settings,
   });
   if (!result.count) return { ok: false, message: 'This monitor is seed-managed or no longer exists.' };
@@ -107,14 +113,14 @@ export async function setMonitorEnabled(
   _previous: string | null,
   _formData: FormData,
 ): Promise<string | null> {
-  const denied = await monitorWriteError();
-  if (denied) return denied;
+  const identity = await monitorWriteIdentity();
+  if ('error' in identity) return identity.error;
   if (!validMonitorId(id) || typeof enabled !== 'boolean') {
     return 'Invalid monitor or scheduling state.';
   }
 
   const result = await db.monitor.updateMany({
-    where: { id, name: { not: { startsWith: historyPrefix } } },
+    where: { id, tenantSlug: identity.tenantSlug, name: { not: { startsWith: historyPrefix } } },
     data: { enabled },
   });
   if (!result.count) return 'This monitor is archived or no longer exists.';
