@@ -10,3 +10,4 @@ Implement one unchecked phase per run. Read relevant files only. Reuse existing 
 - [x] P4 — Local dashboard. Plain table with latest status, latency, last check, incident timeline and pause/resume. Poll every 15s. Show unknown before first check. Verify outage and recovery in browser.
 - [x] P5 — Alerts. Email a configured recipient on open and resolution. Deduplicate by incident and event. Test retries with a fake sender.
 - [x] P6 — Portfolio demo. Polish responsive UI. Add read-only public view using demo data, no target URLs or controls. Test anonymous writes are blocked. Add CI, setup guide, architecture diagram and deployment instructions. Stop before publishing.
+- [x] P6.1 — Fix incident alert ordering during retries and isolate seed history by target. Verify both with regression tests.

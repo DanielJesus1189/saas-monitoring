@@ -18,7 +18,7 @@ npm run db:seed
 
 In another terminal, run `npm run fixture`. Then run `npm run check` to make one GET and print the stored check as JSON. The CLI records the start time, latency in milliseconds to response headers or failure, HTTP status or request error, and whether the response was 2xx. It leaves redirects unfollowed and times out after five seconds.
 
-To change the target, set `MONITOR_URL` in `.env` to a trusted HTTP(S) URL and rerun `npm run db:seed`.
+To change the target, set `MONITOR_URL` in `.env` to a trusted HTTP(S) URL and rerun `npm run db:seed`. The previous target is paused under a history name. Selecting it again reactivates its own history. Reseeding the current URL preserves its schedule and pause state.
 
 Run `npm run worker` to check enabled monitors every 60 seconds. The worker stores the next due time in PostgreSQL and checks an overdue monitor once when it restarts. Stop the worker with Ctrl+C.
 

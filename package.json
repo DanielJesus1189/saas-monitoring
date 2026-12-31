@@ -17,7 +17,7 @@
     "check": "node --env-file=.env src/cli.ts",
     "worker": "node --env-file=.env src/worker.ts",
     "fixture": "node test/fixture.ts",
-    "test": "node --env-file=.env --test test/check.test.ts test/scheduler.test.ts test/incidents.test.ts test/alerts.test.ts",
+    "test": "node --env-file=.env --test test/check.test.ts test/scheduler.test.ts test/incidents.test.ts test/alerts.test.ts test/seed.test.ts",
     "test:demo": "node --env-file=.env --test test/demo.test.ts",
     "typecheck": "tsc --noEmit"
   },
