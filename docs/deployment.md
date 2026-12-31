@@ -1,6 +1,6 @@
 # Deployment
 
-## Public portfolio demo
+## Public demo
 
 Use Node.js 24.11 or later. Run from the repository root.
 

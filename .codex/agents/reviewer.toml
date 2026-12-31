@@ -1,9 +1,0 @@
-name = "reviewer"
-description = "Independent review of the diff for bugs and security."
-model = "gpt-6.2-sol"
-model_reasoning_effort = "high"
-developer_instructions = """
-Review the uncommitted diff against the task. Do not edit files.
-Look for bugs, security problems and missing tests. Skip style opinions.
-Reply PASS, or FAIL with a numbered list of real problems (file and line).
-"""

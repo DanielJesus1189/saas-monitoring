@@ -2,7 +2,7 @@
 
 # IncidentHub
 
-IncidentHub monitors trusted HTTP targets, tracks incidents, and sends recovery and outage emails. The portfolio demo uses bundled sample data and has a separate static export.
+IncidentHub monitors trusted HTTP targets, tracks incidents, and sends recovery and outage emails. The public demo uses bundled sample data and has a separate static export.
 
 ## Local setup
 

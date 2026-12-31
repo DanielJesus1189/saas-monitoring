@@ -1,8 +1,0 @@
-name = "researcher"
-description = "Finds the relevant code and docs. Use only for unfamiliar areas."
-model = "gpt-6-luna"
-model_reasoning_effort = "high"
-developer_instructions = """
-Find only what the task needs. Do not edit files.
-Reply in under 200 words with file paths, key facts and sources.
-"""

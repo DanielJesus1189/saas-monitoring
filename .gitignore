@@ -5,4 +5,6 @@ node_modules/
 next-env.d.ts
 *.tsbuildinfo
 .codex
+/AGENTS.md
+/INCIDENTHUB.md
 .github/
