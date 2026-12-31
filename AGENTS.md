@@ -29,7 +29,7 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 ## Agent routing
 Safety (all agents): never hardcode or print secrets; validate external input; ask before adding dependencies, deleting data, running migrations or deploying.
 
-For small, low-risk tasks, the main agent works alone and runs the required checks.
+For small, low-risk tasks and version control the main agent works alone and runs the required checks.
 
 For all other tasks, the main agent only orchestrates. Run one subagent at a time. Coordinate the required checks and confirm that the result meets the acceptance criteria.
 - Assign all research to `researcher`, all writing to `writer`, and all review to `reviewer`. When a task needs all three, run them in that order.
