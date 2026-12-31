@@ -21,9 +21,9 @@ const address = fixture.address();
 assert.ok(address && typeof address !== 'string');
 const target = `http://127.0.0.1:${address.port}/`;
 
-async function createMonitor(t: TestContext) {
+async function createMonitor(t: TestContext, failureThreshold?: number) {
   const monitor = await db.monitor.create({
-    data: { name: randomUUID(), url: target, enabled: false },
+    data: { name: randomUUID(), url: target, enabled: false, failureThreshold },
   });
   const where = { monitorId: monitor.id };
   t.after(() => db.$transaction([
@@ -87,13 +87,13 @@ test('replaying the same check leaves incident history unchanged', async (t) => 
   const trigger = await record(monitor, 500);
   const open = await history(monitor);
   assert.equal(open.length, 1);
-  await db.$transaction((tx) => applyIncidentTransition(tx, trigger));
+  await db.$transaction((tx) => applyIncidentTransition(tx, trigger, monitor.failureThreshold));
   assert.deepEqual(await history(monitor), open);
 
   const recovery = await record(monitor, 200);
   await db.$transaction(async (tx) => {
-    await applyIncidentTransition(tx, trigger);
-    await applyIncidentTransition(tx, recovery);
+    await applyIncidentTransition(tx, trigger, monitor.failureThreshold);
+    await applyIncidentTransition(tx, recovery, monitor.failureThreshold);
   });
   const resolved = { ...open[0], resolvedAt: recovery.checkedAt };
   assert.deepEqual(await history(monitor), [resolved]);
@@ -105,8 +105,24 @@ test('replaying the same check leaves incident history unchanged', async (t) => 
   const newHistory = await history(monitor);
   assert.equal(newHistory.length, 2);
   assert.equal(newHistory[1].resolvedAt, null);
-  await db.$transaction((tx) => applyIncidentTransition(tx, recovery));
+  await db.$transaction((tx) => applyIncidentTransition(tx, recovery, monitor.failureThreshold));
   assert.deepEqual(await history(monitor), newHistory);
+});
+
+test('uses each monitor’s failure threshold and resolves on success', async (t) => {
+  const immediate = await createMonitor(t, 1);
+  const slow = await createMonitor(t, 4);
+  await record(immediate, 500);
+  assert.equal((await history(immediate)).length, 1);
+  for (let failure = 0; failure < 3; failure++) {
+    await record(slow, 500);
+    assert.deepEqual(await history(slow), []);
+  }
+  await record(slow, 500);
+  const [incident] = await history(slow);
+  assert.equal(incident.resolvedAt, null);
+  const recovery = await record(slow, 200);
+  assert.deepEqual(await history(slow), [{ ...incident, resolvedAt: recovery.checkedAt }]);
 });
 
 test('rolling back the third check also rolls back the incident', async (t) => {

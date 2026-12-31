@@ -13,6 +13,9 @@ model Monitor {
   url         String
   enabled     Boolean  @default(true)
   nextCheckAt DateTime @default(now()) @db.Timestamptz(3)
+  intervalSeconds Int  @default(60)
+  timeoutMs Int        @default(5000)
+  failureThreshold Int @default(3)
   checks      Check[]
   incidents   Incident[]
 
@@ -42,6 +45,7 @@ model Incident {
   alerts     Alert[]
 
   @@index([monitorId, openedAt])
+  @@index([openedAt, id])
 }
 
 enum AlertEvent {

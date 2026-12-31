@@ -1,8 +1,6 @@
 import type { Monitor, PrismaClient } from '@prisma/client';
 import { runCheck } from './check.ts';
 
-const checkIntervalMs = 60_000;
-
 export async function runDueChecks(
   db: PrismaClient,
   { now = () => new Date(), signal }: { now?: () => Date; signal?: AbortSignal } = {},
@@ -21,7 +19,7 @@ export async function runDueChecks(
       `;
       if (!monitor || signal?.aborted) return false;
 
-      const nextCheckAt = new Date(now().getTime() + checkIntervalMs);
+      const nextCheckAt = new Date(now().getTime() + monitor.intervalSeconds * 1_000);
       await runCheck(tx, monitor);
       await tx.monitor.update({ where: { id: monitor.id }, data: { nextCheckAt } });
       return true;

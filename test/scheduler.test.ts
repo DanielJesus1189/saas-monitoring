@@ -121,3 +121,22 @@ test('a concurrent worker skips a monitor while its request is in flight', { tim
   assert.equal(await db.check.count({ where: { monitorId: id, success: true } }), 1);
   assert.equal(requests, 1);
 });
+
+test('uses independent check intervals for monitors due at the same time', async () => {
+  const start = Date.UTC(2030, 0, 1);
+  let time = start;
+  const clock = { now: () => new Date(time) };
+  await db.monitor.createMany({
+    data: [
+      { name: 'fast', url: target, nextCheckAt: clock.now(), intervalSeconds: 10 },
+      { name: 'slow', url: target, nextCheckAt: clock.now(), intervalSeconds: 90 },
+    ],
+  });
+  await runDueChecks(db, clock);
+  assert.equal(requests, 2);
+  time += 10_000;
+  await runDueChecks(db, clock);
+  assert.equal(requests, 3);
+  const monitors = await db.monitor.findMany({ orderBy: { name: 'asc' }, select: { nextCheckAt: true } });
+  assert.deepEqual(monitors.map(({ nextCheckAt }) => nextCheckAt.getTime()), [start + 20_000, start + 90_000]);
+});

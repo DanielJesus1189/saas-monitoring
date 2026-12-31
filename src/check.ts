@@ -5,7 +5,7 @@ import { applyIncidentTransition } from './incidents.ts';
 export async function runCheck(tx: Prisma.TransactionClient, monitor: Monitor) {
   const checkedAt = new Date();
   const started = performance.now();
-  const timeout = AbortSignal.timeout(5_000);
+  const timeout = AbortSignal.timeout(monitor.timeoutMs);
   let httpStatus: number | null = null;
   let error: string | null = null;
 
@@ -20,8 +20,9 @@ export async function runCheck(tx: Prisma.TransactionClient, monitor: Monitor) {
       void response.body.cancel().catch(() => {});
     }
   } catch (reason) {
+    const seconds = monitor.timeoutMs / 1_000;
     error = timeout.aborted
-      ? 'Request timed out after 5 seconds'
+      ? `Request timed out after ${seconds} ${seconds === 1 ? 'second' : 'seconds'}`
       : reason instanceof Error ? reason.message : String(reason);
   }
 
@@ -35,6 +36,6 @@ export async function runCheck(tx: Prisma.TransactionClient, monitor: Monitor) {
       success: httpStatus !== null && httpStatus >= 200 && httpStatus < 300,
     },
   });
-  await applyIncidentTransition(tx, check);
+  await applyIncidentTransition(tx, check, monitor.failureThreshold);
   return check;
 }

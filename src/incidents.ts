@@ -1,13 +1,11 @@
 import type { Check, Prisma } from '@prisma/client';
 
-const failureThreshold = 3;
-
 // Use the check transaction while it holds the monitor row lock.
-export async function applyIncidentTransition(tx: Prisma.TransactionClient, check: Check) {
+export async function applyIncidentTransition(tx: Prisma.TransactionClient, check: Check, failureThreshold: number) {
   const recent = await tx.check.findMany({
     where: { monitorId: check.monitorId },
     orderBy: { id: 'desc' },
-    take: failureThreshold,
+    take: check.success ? 1 : failureThreshold,
     select: { id: true, success: true },
   });
 
