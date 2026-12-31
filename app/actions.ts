@@ -3,6 +3,7 @@
 import { refresh } from 'next/cache';
 import { headers } from 'next/headers';
 import { db } from './db.ts';
+import { historyPrefix } from '../src/monitor.ts';
 
 export async function setMonitorEnabled(
   id: number,
@@ -20,8 +21,11 @@ export async function setMonitorEnabled(
     return 'Invalid monitor or scheduling state.';
   }
 
-  const result = await db.monitor.updateMany({ where: { id }, data: { enabled } });
-  if (!result.count) return 'This monitor no longer exists.';
+  const result = await db.monitor.updateMany({
+    where: { id, name: { not: { startsWith: historyPrefix } } },
+    data: { enabled },
+  });
+  if (!result.count) return 'This monitor is archived or no longer exists.';
 
   refresh();
   return null;

@@ -98,4 +98,55 @@ test('anonymous requests cannot update scheduling, and the local form action sti
   assert.equal(localOperator.status, 200);
   await localOperator.text();
   assert.equal(await enabled(), false);
+  await database.db.monitor.delete({ where: { id: monitor.id } });
+});
+
+test('live counts exclude paused and archived monitors while their incident history is paginated', async () => {
+  const { db } = database;
+  const openedAt = new Date('2029-01-01T10:00:00Z');
+  const createMonitor = (name: string, enabled: boolean, success: boolean) => db.monitor.create({
+    data: {
+      name, enabled, url: privateTarget,
+      checks: { create: { success, httpStatus: success ? 200 : 500, checkedAt: openedAt, latencyMs: 5 } },
+    },
+  });
+  await createMonitor('Live target', true, true);
+  const paused = await createMonitor('Paused target', false, false);
+  const archived = await createMonitor('default-history-99', true, false);
+  const results = await db.incident.createManyAndReturn({
+    data: Array.from({ length: 43 }, (_, index) => ({
+      monitorId: index % 2 ? paused.id : archived.id,
+      openedAt,
+      resolvedAt: new Date(openedAt.getTime() + (index + 1) * 1_000),
+    })),
+    select: { id: true, resolvedAt: true },
+  });
+  const expected = results.sort((a, b) => b.id - a.id).map(({ resolvedAt }) => resolvedAt?.toISOString());
+  const render = async (path: string) => {
+    const response = await fetch(`${origin}${path}`);
+    assert.equal(response.status, 200);
+    return response.text();
+  };
+  const timeline = (html: string) => {
+    const list = html.match(/<h2 id="incident-title".*?<ol>(.*?)<\/ol>/s)?.[1];
+    assert.ok(list);
+    return [...list.matchAll(/Resolved <time datetime="([^"]+)"/gi)].map((match) => match[1]);
+  };
+  const first = await render('/');
+  assert.deepEqual([...first.matchAll(/<dd>(\d+)<\/dd>/g)].map((match) => match[1]), ['1', '0', '0']);
+  assert.match(first, />Paused<\/span>/);
+  assert.match(first, /Archived/);
+  assert.deepEqual(timeline(first), expected.slice(0, 20));
+  const older = first.match(/href="([^"]+)">Older incidents/);
+  assert.ok(older);
+  const second = await render(older[1]);
+  assert.deepEqual(timeline(second), expected.slice(20, 40));
+  const last = second.match(/href="([^"]+)">Older incidents/);
+  assert.ok(last);
+  const third = await render(last[1]);
+  assert.deepEqual(timeline(third), expected.slice(40));
+  assert.doesNotMatch(third, />Older incidents<\/a>/);
+  const newer = third.match(/href="([^"]+)">Newer incidents/);
+  assert.ok(newer);
+  assert.deepEqual(timeline(await render(newer[1])), expected.slice(20, 40));
 });

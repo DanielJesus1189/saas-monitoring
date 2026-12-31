@@ -7,8 +7,9 @@ type Check = {
   checkedAt: Date;
 };
 
-type Incident = {
+export type TimelineIncident = {
   id: number;
+  name: string;
   openedAt: Date;
   resolvedAt: Date | null;
 };
@@ -16,7 +17,7 @@ type Incident = {
 export type DashboardMonitor = {
   name: string;
   check: Check | null;
-  incidents: readonly Incident[];
+  live?: boolean;
   schedule?: ReactNode;
 };
 
@@ -40,15 +41,18 @@ const statuses = {
   unknown: { key: 'unknown', label: 'Unknown', summary: 'Awaiting first check' },
 } as const;
 
-export function MonitorDashboard({ monitors, demo = false }: {
+export function MonitorDashboard({ monitors, timeline, demo = false, newerHref, olderHref, latestHref }: {
   monitors: readonly DashboardMonitor[];
+  timeline: readonly TimelineIncident[];
   demo?: boolean;
+  newerHref?: string;
+  olderHref?: string;
+  latestHref?: string;
 }) {
   const counts = { up: 0, down: 0, unknown: 0 };
-  for (const { check } of monitors) counts[statusOf(check)] += 1;
-  const timeline = monitors.flatMap(({ name, incidents }) =>
-    incidents.map((incident) => ({ ...incident, name })),
-  ).sort((a, b) => b.openedAt.getTime() - a.openedAt.getTime());
+  for (const { check, live } of monitors) {
+    if (demo || live) counts[statusOf(check)] += 1;
+  }
 
   return (
     <>
@@ -136,6 +140,13 @@ export function MonitorDashboard({ monitors, demo = false }: {
                 </li>
               ))}
             </ol>
+          )}
+          {!demo && (newerHref || olderHref || latestHref) && (
+            <nav aria-label="Incident pages" className="empty">
+              {newerHref && <a href={newerHref}>Newer incidents</a>}{' '}
+              {olderHref && <a href={olderHref}>Older incidents</a>}
+              {latestHref && <a href={latestHref}>Latest incidents</a>}
+            </nav>
           )}
         </section>
       </main>

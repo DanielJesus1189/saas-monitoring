@@ -1,8 +1,8 @@
-import type { DashboardMonitor } from './monitor-dashboard.tsx';
+import type { DashboardMonitor, TimelineIncident } from './monitor-dashboard.tsx';
 
 const latest = new Date('2026-12-01T14:25:00Z');
 
-export const demoMonitors: readonly DashboardMonitor[] = [
+export const demoMonitors: readonly (DashboardMonitor & { incidents: readonly Omit<TimelineIncident, 'name'>[] })[] = [
   {
     name: 'Customer portal',
     check: { success: true, httpStatus: 200, latencyMs: 84, checkedAt: latest },
@@ -35,3 +35,7 @@ export const demoMonitors: readonly DashboardMonitor[] = [
     incidents: [],
   },
 ];
+
+export const demoTimeline = demoMonitors.flatMap(({ name, incidents }) =>
+  incidents.map((incident) => ({ ...incident, name })),
+).sort((a, b) => b.openedAt.getTime() - a.openedAt.getTime());
