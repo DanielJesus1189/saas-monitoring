@@ -43,10 +43,11 @@ const statuses = {
   unknown: { key: 'unknown', label: 'Unknown', summary: 'Awaiting first check' },
 } as const;
 
-export function MonitorDashboard({ monitors, timeline, demo = false, downtimeChart, newerHref, olderHref, latestHref }: {
+export function MonitorDashboard({ monitors, timeline, demo = false, registration, downtimeChart, newerHref, olderHref, latestHref }: {
   monitors: readonly DashboardMonitor[];
   timeline: readonly TimelineIncident[];
   demo?: boolean;
+  registration?: ReactNode;
   downtimeChart?: ReactNode;
   newerHref?: string;
   olderHref?: string;
@@ -82,6 +83,7 @@ export function MonitorDashboard({ monitors, timeline, demo = false, downtimeCha
 
         <section className="panel" aria-labelledby="monitor-title">
           <h2 id="monitor-title">Monitors</h2>
+          {registration}
           {monitors.length === 0 ? <p className="empty">No monitors configured.</p> : (
             <table aria-labelledby="monitor-title" role="table">
               <thead role="rowgroup">

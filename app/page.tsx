@@ -1,13 +1,13 @@
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { dashboardAuthStatus } from './dashboard-auth.ts';
-import { DashboardPoller, ScheduleControl } from './dashboard-controls.tsx';
+import { DashboardPoller, MonitorForm, ScheduleControl } from './dashboard-controls.tsx';
 import { listRecordedDowntime } from './dashboard-downtime.ts';
 import { listDashboardMonitors } from './dashboard-monitors.ts';
 import { db } from './db.ts';
 import { DowntimeChart } from '../ui/downtime-chart.tsx';
 import { MonitorDashboard } from '../ui/monitor-dashboard.tsx';
-import { historyPrefix } from '../src/monitor.ts';
+import { historyPrefix, isSeedManagedMonitor } from '../src/monitor.ts';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,14 +36,17 @@ export default async function Dashboard({ searchParams }: {
     select: { id: true, openedAt: true, resolvedAt: true, monitor: { select: { name: true } } },
   }), listRecordedDowntime(db, new Date())]);
 
-  const dashboardMonitors = monitors.map(({ id, name, enabled, check }) => {
+  const dashboardMonitors = monitors.map(({ id, name, url, enabled, check, ...settings }) => {
     const historical = name.startsWith(historyPrefix);
     return {
       name,
       check,
       downtimeMs: downtime.get(id)?.totalMs ?? 0,
       live: enabled && !historical,
-      schedule: historical ? 'Archived' : <ScheduleControl id={id} name={name} enabled={enabled} />,
+      schedule: historical ? 'Archived' : <>
+        <ScheduleControl id={id} name={name} enabled={enabled} />
+        {!isSeedManagedMonitor(name) && <MonitorForm monitor={{ id, name, url, settings }} />}
+      </>,
     };
   });
   const chartMonitors = monitors.flatMap(({ id, name }) => {
@@ -59,6 +62,7 @@ export default async function Dashboard({ searchParams }: {
     <DashboardPoller />
     <MonitorDashboard
       monitors={dashboardMonitors}
+      registration={<MonitorForm />}
       downtimeChart={monitors.length > 0 && <DowntimeChart monitors={chartMonitors} />}
       timeline={page.map(({ monitor, ...incident }) => ({ ...incident, name: monitor.name }))}
       newerHref={first && (newer === undefined ? cursor !== undefined : hasMore) ? `/?newer=${first.id}` : undefined}

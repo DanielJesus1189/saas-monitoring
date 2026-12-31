@@ -1,20 +1,20 @@
 import { PrismaClient } from '@prisma/client';
-import { historyPrefix, monitorName } from './monitor.ts';
+import { historyPrefix, monitorName, monitorSettings, parseMonitorSetting } from './monitor.ts';
 
-function readSetting(name: string, min: number, max: number): number | undefined {
+function readSetting(name: string, { min, max }: { min: number; max: number }): number | undefined {
   const raw = process.env[name]?.trim();
   if (!raw) return;
-  const value = Number(raw);
-  if (!/^\d+$/.test(raw) || !Number.isInteger(value) || value < min || value > max) {
+  const value = parseMonitorSetting(raw, { min, max });
+  if (value === undefined) {
     throw new Error(`${name} must be an integer from ${min} to ${max}.`);
   }
   return value;
 }
 
 const settings = {
-  intervalSeconds: readSetting('MONITOR_INTERVAL_SECONDS', 5, 86_400),
-  timeoutMs: readSetting('MONITOR_TIMEOUT_MS', 100, 10_000),
-  failureThreshold: readSetting('MONITOR_FAILURE_THRESHOLD', 1, 100),
+  intervalSeconds: readSetting('MONITOR_INTERVAL_SECONDS', monitorSettings.intervalSeconds),
+  timeoutMs: readSetting('MONITOR_TIMEOUT_MS', monitorSettings.timeoutMs),
+  failureThreshold: readSetting('MONITOR_FAILURE_THRESHOLD', monitorSettings.failureThreshold),
 };
 
 const configuredUrl = process.env.MONITOR_URL;

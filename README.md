@@ -18,7 +18,7 @@ npm run db:seed
 
 In another terminal, run `npm run fixture`. Then run `npm run check` to make one GET and print the stored check as JSON. The CLI records the start time, latency in milliseconds to response headers or failure, HTTP status or request error, and whether the response was 2xx. It leaves redirects unfollowed and uses the monitor's configured timeout.
 
-To change the target, set `MONITOR_URL` in `.env` to a trusted HTTP(S) URL and rerun `npm run db:seed`. The previous target is paused under a history name. Selecting it again reactivates its own history. Reseeding the current URL preserves its schedule and pause state.
+To change the default target, set `MONITOR_URL` in `.env` to a trusted HTTP(S) URL and rerun `npm run db:seed`. The previous target is paused under a history name. Selecting it again reactivates its own history. Reseeding the current URL preserves its schedule and pause state.
 
 Set any of these optional values in `.env` and rerun `npm run db:seed` to apply them to the selected target. Blank fields keep that target's existing values or use the defaults for a new target.
 
@@ -33,6 +33,10 @@ Run `npm run worker` to check enabled monitors at their configured intervals. Th
 Set `DASHBOARD_TOKEN` in `.env` to 32 securely generated random bytes encoded as 64 lowercase hexadecimal characters. Run `npm run dev` and open [the local dashboard](http://127.0.0.1:3000). In the browser sign-in prompt, enter `operator` as the username and the token as the password. Restart the dashboard after changing the token.
 
 The dashboard refreshes every 15 seconds and shows **Unknown** until the first check. Use **Pause** or **Resume** to control scheduled checks. An in-progress check can finish before the pause takes effect. An overdue monitor is eligible as soon as it resumes. You can still run an on-demand check with `npm run check`.
+
+To register monitors from the dashboard, set `MONITOR_ALLOWED_ORIGINS` in `.env` to a comma-separated list such as `http://127.0.0.1:3001,https://status.example.com` and restart the dashboard. List only origins you trust the worker to contact, including their DNS and any service behind them. Each entry consists of the HTTP(S) scheme, host, and optional port. A target URL may include a path and query. Its normalized scheme, host, and effective port must exactly match a listed origin. A missing or invalid list disables registration.
+
+Open **Register monitor** and enter a unique name, target URL, and the settings from the table above. The worker picks up the new monitor automatically. Use **Edit settings** to change its interval, timeout, or failure threshold while keeping the original name, URL, and history. Use the seed configuration for the `default` monitor and its archived history. The allowed origins apply when you register a target. Use **Pause** to stop scheduled checks of a saved monitor.
 
 The summary counts enabled, current monitors. Paused and archived targets remain visible in the monitor table and incident history. The incident timeline shows 20 entries per page.
 

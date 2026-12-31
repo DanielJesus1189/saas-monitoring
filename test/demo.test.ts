@@ -13,6 +13,7 @@ import { createTestDatabase } from './database.ts';
 
 const database = createTestDatabase();
 const privateTarget = 'http://127.0.0.1:38001/private-verification-target';
+const allowedOrigins = 'https://status.example, http://127.0.0.1:38001';
 const token = randomBytes(32).toString('hex');
 const credentials = (password: string) => `Basic ${Buffer.from(`operator:${password}`).toString('base64')}`;
 const operator = { Authorization: credentials(token) };
@@ -32,7 +33,8 @@ async function stopDashboard(server: ChildProcess) {
   }
 }
 
-async function startDashboard(dashboardToken: string, onStop: (stop: () => Promise<void>) => void) {
+async function startDashboard(dashboardToken: string, onStop: (stop: () => Promise<void>) => void,
+  monitorOrigins = allowedOrigins) {
   const ready = Promise.withResolvers<string>();
   const next = fileURLToPath(new URL('../node_modules/next/dist/bin/next', import.meta.url));
   const server = spawn(process.execPath, [next, 'start', '--hostname', '127.0.0.1', '--port', '0'], {
@@ -40,6 +42,7 @@ async function startDashboard(dashboardToken: string, onStop: (stop: () => Promi
     env: {
       ...process.env, NODE_ENV: 'production',
       DATABASE_URL: database.datasourceUrl, DASHBOARD_TOKEN: dashboardToken,
+      MONITOR_ALLOWED_ORIGINS: monitorOrigins,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -98,7 +101,8 @@ test('only an authenticated local operator can read the dashboard and update sch
   const monitor = await database.db.monitor.create({
     data: { name: 'Private verification monitor', url: privateTarget },
   });
-  const [action] = await actionIds('../.next/server/server-reference-manifest.json');
+  const { node } = JSON.parse(await readFile(new URL('../.next/server/server-reference-manifest.json', import.meta.url), 'utf8'));
+  const action = Object.keys(node).find((id) => node[id].exportedName === 'setMonitorEnabled');
   assert.ok(action, 'Expected a server action in the private dashboard build');
   const enabled = async () => (await database.db.monitor.findUniqueOrThrow({
     where: { id: monitor.id },
@@ -301,4 +305,141 @@ test('recorded downtime clips incident intervals and counts overlapping time onc
   assert.doesNotMatch(html, /role="img" aria-label="Recorded downtime by hour for No downtime target\./);
   const chart = html.match(/role="img" aria-label="Recorded downtime by hour for Overlap target\.[^"]*".*?<\/li>/s)?.[0];
   assert.equal(chart?.match(/<span title="/g)?.length, 24);
+});
+
+async function readForm(dashboard: string, label: string) {
+  const response = await fetch(dashboard, { headers: operator });
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  const form = html.split('<form').slice(1).find((part) => part.includes(`aria-label="${label}"`))?.split('</form>')[0];
+  assert.ok(form, `Expected form: ${label}`);
+  const entities: Record<string, string> = { amp: '&', quot: '"', '#x27': "'", lt: '<', gt: '>' };
+  const fields = new FormData();
+  for (const [input] of form.matchAll(/<input\b[^>]*>/g)) {
+    const name = input.match(/\bname="([^"]+)"/)?.[1];
+    const value = input.match(/\bvalue="([^"]*)"/)?.[1] ?? '';
+    if (name) fields.append(name, value.replace(/&([^;]+);/g, (entity, key) => entities[key] ?? entity));
+  }
+  assert.ok([...fields.keys()].some((field) => field.startsWith('$ACTION_')));
+  return fields;
+}
+
+function applyFields(form: FormData, values: Record<string, string>) {
+  const body = new FormData();
+  for (const [name, value] of form) body.append(name, value);
+  for (const [name, value] of Object.entries(values)) body.set(name, value);
+  return body;
+}
+
+const registeredName = 'Dashboard target';
+
+test('local dashboard forms register trusted targets and preserve history when editing settings', { timeout: 20_000 }, async () => {
+  const { db } = database;
+  const headers = { ...operator, Origin: origin };
+  const register = await readForm(origin, 'Register monitor');
+  const initial = { intervalSeconds: '5', timeoutMs: '10000', failureThreshold: '100' };
+  const values = { name: registeredName, url: 'HTTP://127.0.0.1:38001/new-check?q=1', ...initial };
+  const submit = (body: FormData, requestHeaders: Record<string, string> = headers) =>
+    fetch(origin, { method: 'POST', headers: requestHeaders, body, signal: AbortSignal.timeout(5_000) });
+  const count = await db.monitor.count();
+
+  assert.equal((await submit(applyFields(register, values), { Origin: origin })).status, 401);
+  assert.match(await (await submit(applyFields(register, values), operator)).text(), /Open the dashboard on the local machine/);
+  for (const [fields, message] of [
+    [{ url: 'http://other.example/check' }, /origin is not allowed/],
+    [{ url: 'http://127.0.0.1:38002/check' }, /origin is not allowed/],
+    [{ url: 'http://status.example/check' }, /origin is not allowed/],
+    [{ url: 'http://user@127.0.0.1:38001/check' }, /valid HTTP/],
+    [{ url: 'http://127.0.0.1:38001/check#' }, /valid HTTP/],
+    [{ url: 'ftp://127.0.0.1:38001/check' }, /valid HTTP/],
+    [{ url: 'http://:38001/check' }, /valid HTTP/],
+    [{ url: `http://127.0.0.1:38001/${'x'.repeat(2048)}` }, /valid HTTP/],
+    [{ name: '' }, /Enter a monitor name/],
+    [{ name: 'x'.repeat(81) }, /Enter a monitor name/],
+    [{ name: ' default ' }, /name is reserved/],
+    [{ name: 'default-history-registered' }, /name is reserved/],
+    [{ intervalSeconds: '4' }, /stated settings ranges/],
+    [{ timeoutMs: '10001' }, /stated settings ranges/],
+    [{ failureThreshold: '1.5' }, /stated settings ranges/],
+  ] as const) {
+    const response = await submit(applyFields(register, { ...values, ...fields }));
+    assert.match(await response.text(), message);
+  }
+  assert.equal(await db.monitor.count(), count);
+
+  const valid = await submit(applyFields(register, values));
+  assert.equal(valid.status, 200);
+  assert.match(await valid.text(), /Monitor registered/);
+  const registered = await db.monitor.findUniqueOrThrow({ where: { name: registeredName } });
+  assert.equal(registered.url, 'http://127.0.0.1:38001/new-check?q=1');
+  assert.equal(registered.enabled, true);
+  assert.equal(registered.intervalSeconds, 5);
+  assert.equal(registered.timeoutMs, 10_000);
+  assert.equal(registered.failureThreshold, 100);
+  const duplicate = await submit(applyFields(register, { ...values, url: 'https://status.example/other' }));
+  assert.match(await duplicate.text(), /name already exists/);
+  assert.equal(await db.monitor.count(), count + 1);
+
+  const check = await db.check.create({
+    data: { monitorId: registered.id, checkedAt: new Date(), latencyMs: 1, success: false, httpStatus: 500 },
+  });
+  const incident = await db.incident.create({ data: { monitorId: registered.id, openedAt: check.checkedAt } });
+  const edit = await readForm(origin, `Edit settings for ${registeredName}`);
+  for (const [name, value] of Object.entries(initial)) assert.equal(edit.get(name), value);
+  assert.equal(edit.has('name'), false);
+  assert.equal(edit.has('url'), false);
+  const newSettings = { intervalSeconds: '60', timeoutMs: '100', failureThreshold: '1' };
+  const editFields = applyFields(edit, { ...newSettings, name: 'Changed name', url: 'https://status.example/other' });
+  assert.equal((await submit(editFields, { Origin: origin })).status, 401);
+  const rejected = await submit(editFields, { ...operator, Origin: `https://${new URL(origin).host}` });
+  assert.match(await rejected.text(), /Open the dashboard on the local machine/);
+  const invalid = await submit(applyFields(edit, { failureThreshold: '0' }));
+  assert.match(await invalid.text(), /stated settings ranges/);
+  assert.deepEqual(await db.monitor.findUnique({ where: { id: registered.id } }), registered);
+
+  const updated = await submit(editFields);
+  assert.equal(updated.status, 200);
+  assert.match(await updated.text(), /Monitor settings saved/);
+  assert.deepEqual(await db.monitor.findUnique({ where: { id: registered.id } }), {
+    ...registered, intervalSeconds: 60, timeoutMs: 100, failureThreshold: 1,
+  });
+  assert.deepEqual(await db.check.findUnique({ where: { id: check.id } }), check);
+  assert.deepEqual(await db.incident.findUnique({ where: { id: incident.id } }), incident);
+
+  const seeded = await db.monitor.create({ data: { name: 'default', url: privateTarget } });
+  const archived = await db.monitor.findUnique({ where: { name: 'default-history-99' } }) ??
+    await db.monitor.create({ data: { name: 'default-history-99', url: privateTarget, enabled: false } });
+  for (const reserved of [seeded, archived]) {
+    const response = await submit(applyFields(edit, { monitorId: String(reserved.id), ...newSettings }));
+    assert.match(await response.text(), /This monitor is seed-managed/);
+    assert.deepEqual(await db.monitor.findUnique({ where: { id: reserved.id } }), reserved);
+  }
+
+  const demo = await fetch(`${origin}/demo`);
+  const html = await demo.text();
+  assertReadOnlyDemo(html);
+  assert.doesNotMatch(html, /Dashboard target|new-check/);
+  assert.equal((await fetch(`${origin}/demo`, {
+    method: 'POST', headers, body: editFields, signal: AbortSignal.timeout(5_000),
+  })).status, 405);
+});
+
+test('registration fails closed if allowed origins are missing or invalid', { timeout: 20_000 }, async () => {
+  const count = await database.db.monitor.count();
+  for (const configured of ['', 'http://127.0.0.1:38001, https://status.example/health']) {
+    let stop: (() => Promise<void>) | undefined;
+    const dashboard = await startDashboard(token, (close) => { stop = close; }, configured);
+    try {
+      const body = await readForm(dashboard, 'Register monitor');
+      body.set('name', 'Unconfigured target');
+      body.set('url', privateTarget);
+      const response = await fetch(dashboard, {
+        method: 'POST', headers: { ...operator, Origin: dashboard }, body, signal: AbortSignal.timeout(5_000),
+      });
+      assert.match(await response.text(), /Set MONITOR_ALLOWED_ORIGINS/);
+      assert.equal(await database.db.monitor.count(), count);
+    } finally {
+      await stop?.();
+    }
+  }
 });

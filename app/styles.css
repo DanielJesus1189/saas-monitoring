@@ -189,6 +189,23 @@ tbody th { font-weight: 650; }
 .schedule button:disabled { opacity: .65; cursor: wait; }
 .schedule p { flex-basis: 100%; margin: 0; color: #9c322d; }
 
+.monitor-settings { margin-top: .5rem; }
+.panel > .monitor-settings { margin: 0; padding: 0 1.25rem 1rem; }
+.monitor-settings summary { color: var(--brand); cursor: pointer; font-weight: 650; }
+.monitor-form { align-items: flex-end; margin-top: .5rem; }
+.monitor-form label { display: grid; gap: .2rem; }
+.monitor-form input {
+  width: min(100%, 16rem);
+  min-height: 2.1rem;
+  padding: .2rem .45rem;
+  border: 1px solid #abcbc0;
+  border-radius: .35rem;
+  font: inherit;
+}
+.monitor-form input[type="number"] { width: 7rem; }
+.monitor-target { flex-basis: 100%; overflow-wrap: anywhere; }
+.schedule p[role="status"] { color: var(--brand); }
+
 .downtime-list { list-style: none; margin: 0; padding: 0; }
 .downtime-list li { padding: .85rem clamp(.75rem, 3vw, 1.25rem); border-top: 1px solid var(--line); }
 .downtime-label { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem .75rem; }
